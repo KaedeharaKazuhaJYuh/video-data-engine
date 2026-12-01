@@ -30,6 +30,8 @@ Generated clips contain synthetic bytes and exercise storage behavior. See [VDEF
 ## Tests and benchmark
 
 ```bash
+python -m compileall -q vde bench tests
+python -m bench.scale_eval --quick --out /tmp/vdef-scale-smoke.json
 python -m unittest discover -s tests -v
 python -m vde.bench --root .bench-data --videos 16 --clips-per-video 16
 python bench/run_scheduler.py
@@ -39,9 +41,17 @@ python -m bench.scale_eval --clips 100000 --read-ratios 90 50 10 --snapshot-coun
 
 The microbenchmark uses synthetic payloads and reports results for one host and run configuration. It is not evidence of production training throughput. The scheduler program is a discrete-event simulation, not a measurement of real GPU utilization.
 
-`bench/scale_eval.py` reports P50/P95/P99 for random reads and attribute updates, read-heavy and write-heavy operation mixes, snapshot creation/metadata proxies, and compaction cost at requested Clip counts. It includes SQLite and an indexed tar-shard baseline. It does not use the WebDataset Python package and has no Lance adapter yet.
+`bench/scale_eval.py` reports P50/P95/P99 for randomly interleaved reads and updates at each requested read ratio. Its Tar comparison uses an explicit member-offset index and direct reads from an uncompressed Tar shard; it is not the WebDataset package or streaming loader. SQLite and Tar comparisons are synthetic baselines, and there is no Lance adapter yet.
 
-The checked-in 1K/10K/100K runs use one 1 KiB Track per Clip and 90/50/10% read mixes. VDEF and SQLite use synchronous durability settings. The tar comparator is an uncompressed, indexed tar shard in the WebDataset layout. The table gives the 50/50 mix P50 and ranges of P95 across the tested read mixes. Times are milliseconds.
+Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linux x86_64, Python 3.12.14) are recorded in [phase4_snapshot_results.json](prototype/bench/phase4_snapshot_results.json). Times are milliseconds; memory is the median Python `tracemalloc` allocation, not process RSS. Dataset construction used `sync=False` and is outside the timed interval.
+
+| Clips | 1 snapshot P50 / P95 ms; bytes | 10 snapshots P50 / P95 ms; bytes |
+| ---: | ---: | ---: |
+| 1K | 0.0083 / 0.0586; 26,696 | 0.0556 / 0.0778; 264,432 |
+| 10K | 0.0312 / 0.6398; 208,040 | 0.7971 / 4.3347; 2,080,272 |
+| 100K | 0.6411 / 3.1252; 3,845,288 | 17.4223 / 24.0304; 38,452,752 |
+
+The five-sample P95 is a small-run estimate and is sensitive to host scheduling. The benchmark runs again in CI; compare the same commit and runner before attributing differences to code.
 
 | Clips | Read P50 VDEF / SQLite / tar | Read P95 range VDEF / SQLite / tar | Update P50 VDEF / SQLite | Snapshot create, one snapshot | COW compaction |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -90,7 +100,7 @@ Current validation includes phase-one correctness tests, a synthetic scale harne
 
 Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
 
-A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now provides a native path for same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
+The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapshots. It reports Python allocation tracing (not total process RSS); sync is disabled only during fixture ingestion, and the timed region includes snapshot creation only. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now provides a native path for same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
 
 ## Repository map
 

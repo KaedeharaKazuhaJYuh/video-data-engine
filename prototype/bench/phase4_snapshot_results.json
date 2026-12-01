@@ -1,0 +1,88 @@
+{
+  "mode": "snapshot-only",
+  "seed": 19,
+  "python": "3.12.14",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "sync": false,
+  "note": "Five repeated runs. Snapshot timing/allocation is tracemalloc Python allocation, not process RSS. Dataset creation is outside the timed region; sync=false reduces fixture ingest cost.",
+  "results": [
+    {
+      "clips": 1000,
+      "snapshot_count": 1,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 0.0083,
+        "p95": 0.0586,
+        "p99": 0.0596
+      },
+      "snapshot_allocated_bytes_current_p50": 26696,
+      "snapshot_allocated_bytes_peak_p50": 26744,
+      "snapshot_clip_refs_total": 1000
+    },
+    {
+      "clips": 1000,
+      "snapshot_count": 10,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 0.0556,
+        "p95": 0.0778,
+        "p99": 0.082
+      },
+      "snapshot_allocated_bytes_current_p50": 264432,
+      "snapshot_allocated_bytes_peak_p50": 264480,
+      "snapshot_clip_refs_total": 10000
+    },
+    {
+      "clips": 10000,
+      "snapshot_count": 1,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 0.0312,
+        "p95": 0.6398,
+        "p99": 0.7486
+      },
+      "snapshot_allocated_bytes_current_p50": 208040,
+      "snapshot_allocated_bytes_peak_p50": 208120,
+      "snapshot_clip_refs_total": 10000
+    },
+    {
+      "clips": 10000,
+      "snapshot_count": 10,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 0.7971,
+        "p95": 4.3347,
+        "p99": 5.0212
+      },
+      "snapshot_allocated_bytes_current_p50": 2080272,
+      "snapshot_allocated_bytes_peak_p50": 2080320,
+      "snapshot_clip_refs_total": 100000
+    },
+    {
+      "clips": 100000,
+      "snapshot_count": 1,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 0.6411,
+        "p95": 3.1252,
+        "p99": 3.4103
+      },
+      "snapshot_allocated_bytes_current_p50": 3845288,
+      "snapshot_allocated_bytes_peak_p50": 3845368,
+      "snapshot_clip_refs_total": 100000
+    },
+    {
+      "clips": 100000,
+      "snapshot_count": 10,
+      "repeats": 5,
+      "snapshot_create_ms": {
+        "p50": 17.4223,
+        "p95": 24.0304,
+        "p99": 24.6416
+      },
+      "snapshot_allocated_bytes_current_p50": 38452752,
+      "snapshot_allocated_bytes_peak_p50": 38452800,
+      "snapshot_clip_refs_total": 1000000
+    }
+  ]
+}

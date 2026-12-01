@@ -10,6 +10,7 @@ from unittest.mock import patch
 import json
 import os
 import shutil
+import threading
 import unittest
 import uuid
 
@@ -176,6 +177,57 @@ class EngineTest(unittest.TestCase):
         with self.assertRaises(CorruptChunkError):
             self.eng.get_clip(cid)
 
+
+    def test_read_and_compaction_are_serialized(self):
+        import vde.engine as engine_module
+        cid = self._add()
+        read_entered = threading.Event()
+        release_read = threading.Event()
+        compact_entered = threading.Event()
+        compact_done = threading.Event()
+        outcomes = {}
+        original = engine_module._read_tracks
+
+        def delayed_read(*args, **kwargs):
+            read_entered.set()
+            if not release_read.wait(5):
+                raise TimeoutError("test did not release reader")
+            return original(*args, **kwargs)
+
+        def reader():
+            try:
+                outcomes["data"] = self.eng.get_clip(cid, ["video"])
+            except Exception as exc:
+                outcomes["read_error"] = exc
+
+        def compactor():
+            compact_entered.set()
+            try:
+                outcomes["compact"] = self.eng.compact()
+            except Exception as exc:
+                outcomes["compact_error"] = exc
+            finally:
+                compact_done.set()
+
+        with patch("vde.engine._read_tracks", side_effect=delayed_read):
+            read_thread = threading.Thread(target=reader)
+            read_thread.start()
+            self.assertTrue(read_entered.wait(2))
+            compact_thread = threading.Thread(target=compactor)
+            compact_thread.start()
+            self.assertTrue(compact_entered.wait(2))
+            try:
+                self.assertFalse(compact_done.wait(0.1))
+            finally:
+                release_read.set()
+            read_thread.join(5)
+            compact_thread.join(5)
+        self.assertFalse(read_thread.is_alive())
+        self.assertFalse(compact_thread.is_alive())
+        self.assertNotIn("read_error", outcomes)
+        self.assertNotIn("compact_error", outcomes)
+        self.assertEqual(outcomes["data"]["video"], b"V" * 4096)
+
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
         snap = self.eng.snapshot()
@@ -195,6 +247,19 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(eng2.attrs(cid)["label"], "dog")
         self.assertEqual(eng2.get_clip(cid, ["video"])["video"], b"V" * 4096)
         eng2.close()
+
+
+    def test_wal_checksum_detects_committed_corruption(self):
+        self._add()
+        wal = os.path.join(self.root, "wal.log")
+        with open(wal, "r+", encoding="utf-8") as stream:
+            envelope = json.loads(stream.readline())
+            envelope["record"]["clip"]["attrs"]["label"] = "tampered"
+            stream.seek(0)
+            stream.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+            stream.truncate()
+        with self.assertRaisesRegex(Exception, "WAL checksum mismatch"):
+            Engine.open(self.root)
 
     def test_uncommitted_wal_tail_is_dropped(self):
         cid = self._add()

@@ -57,17 +57,40 @@ def _crc(payload: bytes) -> int:
     return zlib.crc32(payload) & 0xFFFFFFFF
 
 
+def _fsync_directory(path: str) -> None:
+    """Persist directory-entry changes where POSIX exposes directory fsync."""
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(path or ".", flags)
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            return
+        raise
+    try:
+        try:
+            os.fsync(fd)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+    finally:
+        os.close(fd)
+
+
 def _atomic_replace(src: str, dst: str, retries: int = 20) -> None:
-    """Windows 上杀毒/索引器可能短暂持有目标文件句柄，重试 rename。"""
+    """Atomically replace a file and persist its parent directory entry."""
     last = None
     for attempt in range(retries):
         try:
             os.replace(src, dst)
-            return
-        except PermissionError as exc:  # WinError 5/32：文件被占用
+            break
+        except PermissionError as exc:
             last = exc
             time.sleep(0.005 * (attempt + 1))
-    raise last  # type: ignore[misc]
+    else:
+        raise last  # type: ignore[misc]
+    _fsync_directory(os.path.dirname(dst))
 
 
 def _dumps(obj) -> str:
@@ -234,7 +257,10 @@ class Engine:
         self._catalog_version = 0
         self._write_catalog(0)
         self._write_manifest(0, catalog="catalog.000000.json")
-        open(self._wal_path, "wb").close()
+        with open(self._wal_path, "wb") as wal:
+            wal.flush()
+            os.fsync(wal.fileno())
+        _fsync_directory(self.root)
 
     def _load(self) -> None:
         with open(os.path.join(self.root, MANIFEST), "r", encoding="utf-8") as f:
@@ -308,9 +334,24 @@ class Engine:
             if not line.strip():
                 continue
             try:
-                op = json.loads(line.decode("utf-8"))
+                entry = json.loads(line.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
-                break  # Only discard a torn tail after the full committed prefix.
+                break
+            if isinstance(entry, dict) and "record" in entry and "crc32" in entry:
+                op = entry.get("record")
+                op_version = op.get("v") if isinstance(op, dict) else None
+                checksum = entry.get("crc32")
+                if type(checksum) is not int or not isinstance(op, dict):
+                    if type(op_version) is int and op_version <= self._version:
+                        raise VDEFError("malformed committed WAL envelope")
+                    break
+                actual = _crc(_dumps(op).encode("utf-8"))
+                if actual != checksum:
+                    if type(op_version) is int and op_version <= self._version:
+                        raise VDEFError(f"WAL checksum mismatch at version {op_version}")
+                    break
+            else:
+                op = entry  # Legacy WAL records remain readable.
             version = op.get("v") if isinstance(op, dict) else None
             if type(version) is not int or version <= 0:
                 break
@@ -320,7 +361,10 @@ class Engine:
                 continue
             if version != expected:
                 raise VDEFError(f"WAL version gap: expected {expected}, got {version}")
-            self._apply(op)
+            try:
+                self._apply(op)
+            except Exception as exc:
+                raise VDEFError(f"invalid committed WAL operation at version {version}") from exc
             keep.append(line + b"\n")
             expected += 1
         if expected != self._version + 1:
@@ -513,8 +557,11 @@ class Engine:
         self._next_seg += 1
         fname = f"seg-{seg_id:06d}.vdchunk"
         path = os.path.join(self.root, fname)
-        with open(path, "wb"):
-            pass
+        with open(path, "wb") as segment:
+            segment.flush()
+            if self.sync:
+                os.fsync(segment.fileno())
+        _fsync_directory(self.root)
         self._segments[seg_id] = path
         self._seg_sizes[seg_id] = 0
         return seg_id
@@ -525,7 +572,8 @@ class Engine:
         new_version = self._version + 1
         op = dict(op)
         op["v"] = new_version
-        line = _dumps(op) + "\n"
+        body = _dumps(op).encode("utf-8")
+        line = _dumps({"record": op, "crc32": _crc(body)}) + "\n"
         try:
             with open(self._wal_path, "a", encoding="utf-8") as f:
                 f.write(line)
@@ -629,14 +677,13 @@ class Engine:
 
     # ------------------------------------------------------------------ read
     def get_clip(self, clip_id: str, tracks: Optional[Iterable[str]] = None) -> Dict[str, bytes]:
+        # Pin Segment files until the actual read completes; compaction uses the same lock.
         with self._lock:
             rec = self._clips.get(clip_id)
             if rec is None:
                 raise ClipNotFound(clip_id)
-            segments = dict(self._segments)
-            segment_sizes = dict(self._seg_sizes)
-        wanted = list(tracks) if tracks is not None else list(rec["tracks"])
-        return _read_tracks(rec, wanted, segments, segment_sizes)
+            wanted = list(tracks) if tracks is not None else list(rec["tracks"])
+            return _read_tracks(rec, wanted, self._segments, self._seg_sizes)
 
     def attrs(self, clip_id: str) -> dict:
         with self._lock:
@@ -691,7 +738,10 @@ class Engine:
                 except OSError:
                     pass
             try:
-                open(self._wal_path, "w", encoding="utf-8").close()
+                with open(self._wal_path, "wb") as wal:
+                    wal.flush()
+                    os.fsync(wal.fileno())
+                _fsync_directory(self.root)
             except OSError:
                 return  # Entries at or below the catalog version are already covered.
             self._wal_lines = 0
@@ -742,6 +792,10 @@ class Engine:
                     rec["tracks"][name] = Extent(sid, off + CHUNK_HEADER_SIZE,
                                                  len(payload), _crc(payload)).to_dict()
 
+            # Make newly created Segment directory entries durable before the
+            # Manifest can publish references to those files.
+            if new_segments:
+                _fsync_directory(self.root)
             old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
             self._clips, self._segments, self._seg_sizes = new_clips, new_segments, new_sizes
             self._version += 1
@@ -752,12 +806,16 @@ class Engine:
                 self._version -= 1
                 raise
             self._next_seg = max(new_segments, default=0) + 1
+            removed_segment = False
             for sid, path in old_segments.items():
                 if sid not in new_segments:
                     try:
                         os.remove(path)
+                        removed_segment = True
                     except OSError:
                         pass
+            if removed_segment:
+                _fsync_directory(self.root)
             after = self.stats()
             return {"before": before, "after": after,
                     "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"]}
