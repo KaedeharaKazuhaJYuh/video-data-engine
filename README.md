@@ -72,6 +72,12 @@ The integration test uses a synthetic FFmpeg video and audio signal. No external
 
 Current validation includes phase-one correctness tests, a synthetic scale harness, and an FFmpeg-generated media integration test. Full 1K/10K/100K runs, WebDataset/Lance comparisons, ablations, and real-corpus/GPU training measurements remain to be run.
 
+## Phase 4 progress
+
+Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
+
+A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, native Rust/C++ paths, object storage, tiering, and distributed writers remain future work.
+
 ## Repository map
 
 - `prototype/vde/` — storage engine, command-line interface, microbenchmark, scheduler simulation
