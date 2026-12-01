@@ -58,7 +58,7 @@ fn read_extents<'py>(
     let items = payloads
         .iter()
         .map(|payload| PyBytes::new_bound(py, payload.as_slice()));
-    PyList::new_bound(py, items)
+    Ok(PyList::new_bound(py, items))
 }
 
 #[pymodule]
