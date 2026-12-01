@@ -107,6 +107,58 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(reopened.attrs(cid)["label"], "cat")
         reopened.close()
 
+    def test_nested_attrs_are_copied_on_write_and_read(self):
+        nested = {"caption": {"tokens": ["cat"]}}
+        cid = self.eng.add_clip("v1", 0, 2, {"text": b"x"}, attrs=nested)
+        nested["caption"]["tokens"].append("mutated")
+        observed = self.eng.attrs(cid)
+        observed["caption"]["tokens"].append("outside")
+        self.assertEqual(self.eng.attrs(cid)["caption"]["tokens"], ["cat"])
+        patch_data = {"caption": {"tokens": ["updated"]}}
+        self.eng.update_attrs(cid, patch_data)
+        patch_data["caption"]["tokens"].append("mutated")
+        self.assertEqual(self.eng.attrs(cid)["caption"]["tokens"], ["updated"])
+
+    def test_chunk_and_metadata_limits(self):
+        with self.assertRaises(ValueError):
+            self.eng.add_clip("v1", 2, 1, {"video": b"x"})
+        with self.assertRaises(ValueError):
+            self.eng.add_clip("v1", 0, 1, {"video": b"x"}, attrs={"x": float("nan")})
+        with self.assertRaises(ValueError):
+            self.eng.add_clip("v1", 0, 1, {"video": b"x" * (1 << 20)})
+        with self.assertRaises(ValueError):
+            Engine.open(self.root + "-bad", create=True, segment_size=8)
+
+    def test_segment_rollover_respects_configured_size(self):
+        small_root = self.root + "-small"
+        eng = Engine.open(small_root, create=True, segment_size=5000)
+        try:
+            eng.add_clip("v", 0, 1, {"video": b"a" * 3000})
+            eng.add_clip("v", 1, 2, {"video": b"b" * 3000})
+            self.assertTrue(all(size <= 5000 for size in eng._seg_sizes.values()))
+        finally:
+            eng.close()
+            shutil.rmtree(small_root, ignore_errors=True)
+
+    def test_track_id_corruption_is_detected(self):
+        cid = self._add()
+        path = self.eng._segments[1]
+        with open(path, "r+b") as stream:
+            stream.seek(8)
+            stream.write(b"\xff")
+        with self.assertRaisesRegex(CorruptChunkError, "track id mismatch"):
+            self.eng.get_clip(cid, ["video"])
+
+    def test_manifest_failure_does_not_advance_memory_state(self):
+        cid = self._add()
+        old_version = self.eng.stats()["version"]
+        with patch.object(self.eng, "_write_manifest", side_effect=OSError("injected")):
+            with self.assertRaises(OSError):
+                self.eng.update_attrs(cid, {"label": "lost"})
+        self.assertEqual(self.eng.stats()["version"], old_version)
+        with self.assertRaisesRegex(Exception, "reopen"):
+            self.eng.update_attrs(cid, {"label": "blocked"})
+
     def test_persistence_and_wal_replay(self):
         cid = self._add(label="cat")
         self.eng.update_attrs(cid, {"label": "dog"})

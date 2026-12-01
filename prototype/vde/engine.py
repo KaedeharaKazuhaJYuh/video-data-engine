@@ -34,6 +34,8 @@ CHUNK_HEADER_SIZE = CHUNK_HEADER.size  # 12 bytes
 TRACK_IDS = {"video": 1, "audio": 2, "text": 3, "meta": 4}
 TRACK_NAMES = {v: k for k, v in TRACK_IDS.items()}
 DEFAULT_SEGMENT_SIZE = 64 * 1024 * 1024  # 64 MiB
+MAX_CHUNK_SIZE = 64 * 1024 * 1024
+MAX_ATTR_DEPTH = 32
 CHECKPOINT_EVERY = 2048  # 超过该条数的 WAL 自动 checkpoint
 
 
@@ -110,7 +112,7 @@ class Snapshot:
             ext = rec["tracks"].get(name)
             if ext is None:
                 continue
-            out[name] = _read_extent(self._segments[ext["seg"]], Extent.from_dict(ext))
+            out[name] = _read_extent(self._segments[ext["seg"]], Extent.from_dict(ext), TRACK_IDS[name], os.path.getsize(self._segments[ext["seg"]]))
         return out
 
     def attrs(self, clip_id: str) -> dict:
@@ -137,15 +139,25 @@ def _tags_of(rec: dict) -> List[str]:
     return [f"{k}:{v}" for k, v in rec.get("attrs", {}).items()]
 
 
-def _read_extent(path: str, ext: Extent) -> bytes:
+def _read_extent(path: str, ext: Extent, expected_track: Optional[int] = None,
+                 segment_size: Optional[int] = None) -> bytes:
+    if ext.off < CHUNK_HEADER_SIZE or ext.length < 0 or ext.length > MAX_CHUNK_SIZE:
+        raise CorruptChunkError("extent bounds invalid")
+    end = ext.off + ext.length
+    if segment_size is not None and end > segment_size:
+        raise CorruptChunkError("extent exceeds committed segment size")
     with open(path, "rb") as f:
         f.seek(ext.off - CHUNK_HEADER_SIZE)
         head = f.read(CHUNK_HEADER_SIZE)
         if len(head) != CHUNK_HEADER_SIZE:
             raise CorruptChunkError(f"chunk header truncated in {path}")
         crc, plen, track_id, _flags, _res = CHUNK_HEADER.unpack(head)
-        if plen != ext.length:
+        if plen != ext.length or plen > MAX_CHUNK_SIZE:
             raise CorruptChunkError("extent length mismatch")
+        if track_id not in TRACK_IDS.values() or (expected_track is not None and track_id != expected_track):
+            raise CorruptChunkError("track id mismatch")
+        if _flags != 0 or _res != 0:
+            raise CorruptChunkError("unsupported chunk flags")
         payload = f.read(plen)
     if len(payload) != plen:
         raise CorruptChunkError("payload truncated")
@@ -159,6 +171,8 @@ class Engine:
 
     def __init__(self, root: str, segment_size: int = DEFAULT_SEGMENT_SIZE, sync: bool = True):
         self.root = os.path.abspath(root)
+        if segment_size <= CHUNK_HEADER_SIZE or segment_size > MAX_CHUNK_SIZE + CHUNK_HEADER_SIZE:
+            raise ValueError("segment_size out of supported bounds")
         self.segment_size = segment_size
         self.sync = sync
         self._lock = threading.RLock()
@@ -203,11 +217,30 @@ class Engine:
     def _load(self) -> None:
         with open(os.path.join(self.root, MANIFEST), "r", encoding="utf-8") as f:
             man = json.load(f)
-        if man.get("format") != FORMAT_VERSION:
-            raise VDEFError("unsupported format version")
-        self._version = man["version"]
-        self._segments = {int(s["id"]): os.path.join(self.root, s["file"]) for s in man["segments"]}
-        self._seg_sizes = {int(s["id"]): int(s["size"]) for s in man["segments"]}
+        if not isinstance(man, dict) or man.get("format") != FORMAT_VERSION:
+            raise VDEFError("unsupported or malformed manifest")
+        version = man.get("version")
+        segments = man.get("segments")
+        catalog_name = man.get("catalog")
+        if type(version) is not int or version < 0 or not isinstance(segments, list):
+            raise VDEFError("invalid manifest version or segments")
+        if not isinstance(catalog_name, str) or os.path.basename(catalog_name) != catalog_name:
+            raise VDEFError("invalid catalog path")
+        self._version = version
+        self._segments = {}
+        self._seg_sizes = {}
+        for entry in segments:
+            if not isinstance(entry, dict):
+                raise VDEFError("invalid segment entry")
+            sid, size, name = entry.get("id"), entry.get("size"), entry.get("file")
+            if type(sid) is not int or sid < 1 or sid in self._segments:
+                raise VDEFError("invalid segment id")
+            if type(size) is not int or size < 0 or size > self.segment_size:
+                raise VDEFError("segment exceeds configured limit")
+            if not isinstance(name, str) or os.path.basename(name) != name:
+                raise VDEFError("invalid segment path")
+            self._segments[sid] = os.path.join(self.root, name)
+            self._seg_sizes[sid] = size
         self._next_seg = max(self._segments, default=0) + 1
 
         cat_path = os.path.join(self.root, man["catalog"])
@@ -215,8 +248,14 @@ class Engine:
             raise VDEFError(f"catalog missing: {man['catalog']}")
         with open(cat_path, "r", encoding="utf-8") as f:
             cat = json.load(f)
+        if not isinstance(cat, dict) or type(cat.get("version")) is not int or not isinstance(cat.get("clips"), dict):
+            raise VDEFError("malformed catalog")
         self._catalog_version = cat["version"]
         self._clips = cat["clips"]
+        if self._catalog_version > self._version:
+            raise VDEFError("catalog version exceeds manifest version")
+        for cid, rec in self._clips.items():
+            self._validate_record(cid, rec)
         self._replay_wal()
         self._next_clip = max(self._next_clip, man.get("next_clip", 1))
         for cid in self._clips:
@@ -303,6 +342,28 @@ class Engine:
                     self._tag_index.pop(tag, None)
 
     # ----------------------------------------------------------------- write
+    @staticmethod
+    def _validate_attrs(attrs: dict) -> None:
+        def visit(value, depth):
+            if depth > MAX_ATTR_DEPTH:
+                raise ValueError("attribute nesting limit exceeded")
+            if value is None or isinstance(value, (str, bool, int)):
+                return
+            if isinstance(value, float):
+                if not (float("-inf") < value < float("inf")):
+                    raise ValueError("attribute floats must be finite")
+                return
+            if isinstance(value, list):
+                for item in value:
+                    visit(item, depth + 1)
+                return
+            if isinstance(value, dict) and all(isinstance(k, str) for k in value):
+                for item in value.values():
+                    visit(item, depth + 1)
+                return
+            raise ValueError(f"unsupported attribute value: {type(value).__name__}")
+        visit(attrs, 0)
+
     def _require_writable(self) -> None:
         if self._write_failed:
             raise VDEFError("write interrupted; reopen the dataset before writing again")
@@ -316,6 +377,21 @@ class Engine:
                  attrs: Optional[dict] = None, clip_id: Optional[str] = None) -> str:
         if not tracks:
             raise ValueError("at least one track is required")
+        if not isinstance(video, str) or not video:
+            raise ValueError("video must be a non-empty string")
+        if not (float("-inf") < float(t0) < float("inf") and float("-inf") < float(t1) < float("inf")) or t1 <= t0:
+            raise ValueError("clip interval must be finite and satisfy t0 < t1")
+        attrs = copy.deepcopy(attrs or {})
+        if not isinstance(attrs, dict):
+            raise ValueError("attrs must be a dictionary")
+        self._validate_attrs(attrs)
+        for name, payload in tracks.items():
+            if name not in TRACK_IDS:
+                raise ValueError(f"unknown track {name!r}")
+            if not isinstance(payload, bytes):
+                raise TypeError("track payloads must be bytes")
+            if len(payload) > MAX_CHUNK_SIZE:
+                raise ValueError(f"track payload exceeds {MAX_CHUNK_SIZE} bytes")
         with self._lock:
             self._require_writable()
             cid = clip_id or f"c{self._next_clip:08d}"
@@ -336,7 +412,12 @@ class Engine:
 
     def update_attrs(self, clip_id: str, attrs: dict) -> float:
         """毫秒级属性更新：只追加一条 WAL，不触碰任何载荷。"""
+        if not isinstance(attrs, dict):
+            raise ValueError("attrs must be a dictionary")
+        attrs = copy.deepcopy(attrs)
+        self._validate_attrs(attrs)
         with self._lock:
+            self._require_writable()
             if clip_id not in self._clips:
                 raise ClipNotFound(clip_id)
             record = self._clips[clip_id]
@@ -355,6 +436,10 @@ class Engine:
         """内容替换：COW 追加新 extent，旧 extent 留给 GC。"""
         if track not in TRACK_IDS:
             raise ValueError(f"unknown track {track!r}")
+        if not isinstance(payload, bytes):
+            raise TypeError("track payloads must be bytes")
+        if len(payload) > MAX_CHUNK_SIZE:
+            raise ValueError(f"track payload exceeds {MAX_CHUNK_SIZE} bytes")
         with self._lock:
             if clip_id not in self._clips:
                 raise ClipNotFound(clip_id)
@@ -373,7 +458,10 @@ class Engine:
 
     def _append_payload(self, track: str, payload: bytes) -> Extent:
         self._require_writable()
-        seg_id = self._current_segment()
+        need = CHUNK_HEADER_SIZE + len(payload)
+        if need > self.segment_size:
+            raise ValueError("chunk including header exceeds configured segment size")
+        seg_id = self._current_segment(need)
         path = self._segments[seg_id]
         off = self._seg_sizes.get(seg_id, 0)
         crc = _crc(payload)
@@ -392,9 +480,9 @@ class Engine:
         self._stats["bytes_written"] += CHUNK_HEADER_SIZE + len(payload)
         return Extent(seg_id, off + CHUNK_HEADER_SIZE, len(payload), crc)
 
-    def _current_segment(self) -> int:
+    def _current_segment(self, need: int = 0) -> int:
         seg_id = self._next_seg - 1
-        if seg_id < 1 or self._seg_sizes.get(seg_id, 0) >= self.segment_size:
+        if seg_id < 1 or self._seg_sizes.get(seg_id, 0) + need > self.segment_size:
             seg_id = self._new_segment()
         return seg_id
 
@@ -467,10 +555,39 @@ class Engine:
             os.fsync(f.fileno())
         _atomic_replace(tmp, os.path.join(self.root, name))
 
+    def _validate_record(self, cid: str, rec: dict) -> None:
+        try:
+            if not isinstance(cid, str) or not isinstance(rec, dict) or rec.get("id") != cid:
+                raise ValueError("clip id mismatch")
+            if not isinstance(rec.get("video"), str) or not rec["video"]:
+                raise ValueError("invalid video id")
+            t0, t1 = rec["t0"], rec["t1"]
+            if not isinstance(t0, (int, float)) or not isinstance(t1, (int, float)) or not (float("-inf") < t0 < t1 < float("inf")):
+                raise ValueError("invalid clip interval")
+            attrs, tracks = rec["attrs"], rec["tracks"]
+            if not isinstance(attrs, dict) or not isinstance(tracks, dict) or not tracks:
+                raise ValueError("invalid attrs or tracks")
+            self._validate_attrs(attrs)
+            for name, raw in tracks.items():
+                if name not in TRACK_IDS or not isinstance(raw, dict):
+                    raise ValueError("unknown track or malformed extent")
+                ext = Extent.from_dict(raw)
+                if type(ext.seg) is not int or ext.seg not in self._segments:
+                    raise ValueError("unknown segment")
+                if type(ext.off) is not int or type(ext.length) is not int or type(ext.crc) is not int:
+                    raise ValueError("extent fields must be integers")
+                if ext.off < CHUNK_HEADER_SIZE or ext.length < 0 or ext.length > MAX_CHUNK_SIZE or ext.off + ext.length > self._seg_sizes[ext.seg]:
+                    raise ValueError("extent outside committed segment")
+        except (KeyError, TypeError, OverflowError) as exc:
+            raise VDEFError(f"malformed clip record {cid!r}") from exc
+        except ValueError as exc:
+            raise VDEFError(f"malformed clip record {cid!r}: {exc}") from exc
+
     def _apply(self, op: dict) -> None:
         kind = op["op"]
         if kind == "add_clip":
             rec = op["clip"]
+            self._validate_record(rec.get("id"), rec)
             self._clips[rec["id"]] = rec
         elif kind == "set_attrs":
             self._clips[op["id"]]["attrs"].update(op["attrs"])
@@ -495,7 +612,7 @@ class Engine:
             ext = rec["tracks"].get(name)
             if ext is None:
                 continue
-            out[name] = _read_extent(segments[ext["seg"]], Extent.from_dict(ext))
+            out[name] = _read_extent(segments[ext["seg"]], Extent.from_dict(ext), TRACK_IDS[name], os.path.getsize(self._segments[ext["seg"]]))
         return out
 
     def attrs(self, clip_id: str) -> dict:

@@ -1,16 +1,15 @@
-# VDEF · Clip 原生视频数据引擎
+# VDEF · Clip-native video data engine
 
-VDEF 是一个面向多模态视频数据的单机 Python 存储原型。它将视频片段（Clip）作为寻址单位，把视频、音频、文本等 Track 分开存储，让调用方按需读取载荷，并在保留旧快照的同时更新标签或替换 Track。
+VDEF is a single-process Python prototype for organizing multimodal video data around addressable Clips and Tracks. It provides append-only payload segments, per-Clip metadata, WAL-backed updates, snapshot reads, and compaction. The prototype is intended for correctness and workload research. Distributed writers and production training integration are not implemented.
 
-## 快速开始
+## Quick start
 
-运行环境为 Python 3.10+，核心原型仅使用标准库。
+Python 3.10+ is required. The core engine and tests use the standard library.
 
 ```bash
 git clone https://github.com/KaedeharaKazuhaJYuh/video-data-engine.git
 cd video-data-engine/prototype
 python -m unittest discover -s tests -v
-
 python -m vde.cli gen ./demo --videos 4 --clips-per-video 8
 python -m vde.cli info ./demo
 python -m vde.cli read ./demo --clip c00000003 --track text
@@ -18,41 +17,41 @@ python -m vde.cli update ./demo --clip c00000003 --set label=cat
 python -m vde.cli find ./demo --tag label:cat
 ```
 
-`gen` 生成合成载荷，用于演示存储和索引行为。命令请在 `prototype/` 下运行。
+Generated clips contain synthetic bytes and exercise storage behavior. See [VDEF-1 format](docs/VDEF-1-format.md) for the binary layout, metadata contract, and recovery rules.
 
-## 存储与一致性
+## Current guarantees and limits
 
-- **按 Track 读取**。Catalog 保存 Track 在 Segment 中的偏移与长度，读取时校验载荷 CRC。
-- **局部更新**。标签变更写入 WAL，Track 替换通过写时复制追加新载荷。Manifest 记录提交版本。
-- **快照和回收**。快照保留创建时的元数据与载荷引用。压缩会重写存活载荷，须等当前 Engine 的快照全部释放后再执行。
-- **恢复检查**。重开时校验已提交的 WAL 版本是否连续，清理未提交尾部，并报告缺失的已提交记录。
+- Clip reads verify extent bounds, Track IDs, chunk header fields, and CRC-32.
+- Attribute values are validated and deep-copied when passed in or returned.
+- WAL replay requires a contiguous committed version sequence. Missing committed operations fail closed. Uncommitted tail records and bytes beyond committed Segment lengths are discarded.
+- Segment and payload sizes are bounded. Chunks roll over to the next Segment before crossing its configured size.
+- An active in-process snapshot prevents compaction. One Engine instance owns a dataset directory. Multi-process coordination is outside the prototype's scope.
 
-原型按单 Engine 实例管理一个数据目录。跨进程读写协调、持久版本的 diff、血缘追踪和真实训练流水线属于后续工作。
-
-## 复现实验
+## Tests and benchmark
 
 ```bash
+python -m unittest discover -s tests -v
 python -m vde.bench --root .bench-data --videos 16 --clips-per-video 16
 python bench/run_scheduler.py
 ```
 
-存储基准在 `--root` 下为每次运行创建独立子目录。调度脚本将结果写到 `bench/scheduler_results.json`。
+The microbenchmark uses synthetic payloads and reports results for one host and run configuration. It is not evidence of production training throughput. The scheduler program is a discrete-event simulation, not a measurement of real GPU utilization.
 
-| 操作 | VDEF 平均耗时 | 同粒度对照 |
-| --- | ---: | ---: |
-| 随机读取 256 KiB | 0.318 ms | 直接偏移读取 0.256 ms |
-| 属性更新并逐条提交 | 3.994 ms | SQLite WAL/FULL 0.590 ms |
+## Research roadmap
 
-数据来自 Windows 上的 256 Clip 合成测试。VDEF 读取额外执行 CRC 校验。当前样本中，同粒度直接读和 SQLite 分别更快。固定与自适应窗口流水线的对照来自离散事件仿真，结果衡量模拟吞吐。
+1. **Correctness**. Stabilize VDEF-1, recovery and fault-injection coverage.
+2. **Comparative evaluation**. Test 1K, 10K and 100K Clips, latency percentiles, read/write mixes, snapshot and compaction costs, and ablations against appropriate baselines.
+3. **Training workloads**. Add real media ingestion and PyTorch data loading when FFmpeg, PyTorch, and a licensed dataset are available. Measure real loader wait and training throughput.
+4. **Scale-out**. Evaluate metadata memory, native hot paths, sharded indexes, object storage, tiering, and only then multi-writer consistency.
 
-## 代码与文档
+Currently only phase-one hardening and a small synthetic microbenchmark are present. SQLite/WebDataset/Lance comparisons at scale and real-video/GPU training measurements remain to be run.
 
-| 路径 | 用途 |
-| --- | --- |
-| `prototype/vde/` | 存储引擎、CLI、基准与调度仿真 |
-| `prototype/tests/` | 存储行为与恢复回归测试 |
-| `prototype/bench/` | 基准结果与调度实验脚本 |
-| [技术方案](docs/02-技术方案.md) | 数据格式、读写路径与扩展设计 |
-| [评测方案](docs/03-评测方案.md) | 指标、工作负载与实验设计 |
+## Repository map
 
-项目采用 [MIT 许可](LICENSE)。
+- `prototype/vde/` — storage engine, command-line interface, microbenchmark, scheduler simulation
+- `prototype/tests/` — persistence, isolation, corruption, and fault-injection tests
+- `prototype/bench/` — benchmark inputs and sample outputs
+- `docs/VDEF-1-format.md` — format contract
+- `docs/02-技术方案.md`, `docs/03-评测方案.md` — technical and evaluation designs
+
+MIT licensed. See [LICENSE](LICENSE).
