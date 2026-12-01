@@ -15,6 +15,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+import tracemalloc
 import io
 from pathlib import Path
 
@@ -95,9 +96,12 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             db.commit()
             sqlite_updates.append((time.perf_counter() - start) * 1000)
 
+        tracemalloc.start()
         snapshot_start = time.perf_counter()
         snapshots = [engine.snapshot() for _ in range(snapshot_count)]
         snapshot_create_ms = (time.perf_counter() - snapshot_start) * 1000
+        snapshot_alloc_current, snapshot_alloc_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
         snapshot_clip_count = sum(len(snapshot.clip_ids()) for snapshot in snapshots)
         snapshot_metadata_bytes = sum(
             len(json.dumps(snapshot._clips, separators=(",", ":"))) for snapshot in snapshots
@@ -127,7 +131,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             "cow_replace_ms": summary(cow_replaces),
             "snapshot_count": snapshot_count,
             "snapshot_clip_count_total": snapshot_clip_count,
-            "snapshot_metadata_bytes_json_proxy_total": snapshot_metadata_bytes,
+            "snapshot_metadata_bytes_json_proxy_total": snapshot_metadata_bytes,\n            "snapshot_allocated_bytes_current": snapshot_alloc_current,\n            "snapshot_allocated_bytes_peak": snapshot_alloc_peak,
             "snapshot_create_ms": round(snapshot_create_ms, 3),
             "compaction_ms": round(compact_ms, 3),
             "dead_bytes_before_compaction": dead_bytes_before_compaction,
