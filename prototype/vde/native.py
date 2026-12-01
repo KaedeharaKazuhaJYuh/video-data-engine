@@ -2,9 +2,14 @@
 try:
     from ._native import read_extents as _read_extents
 except ImportError:
-    _read_extents = None
+    try:
+        # A Cargo-only maturin build installs the extension as top-level _native.
+        from _native import read_extents as _read_extents
+    except ImportError:
+        _read_extents = None
 
 AVAILABLE = _read_extents is not None
+
 
 def read_extents(path, extents, segment_size):
     if _read_extents is None:
