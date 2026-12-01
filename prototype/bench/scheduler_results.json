@@ -1,0 +1,106 @@
+[
+  {
+    "name": "平稳 IO",
+    "config": {
+      "clips": 4000,
+      "io_workers": 6,
+      "gpu_workers": 2,
+      "io_mean_ms": 8.0,
+      "gpu_mean_ms": 10.0,
+      "io_cv": 0.35,
+      "gpu_cv": 0.15,
+      "io_spike_pct": 0.0,
+      "io_spike_factor": 8.0,
+      "batch": 64,
+      "window": 64,
+      "adaptive": true,
+      "seed": 11
+    },
+    "results": [
+      {
+        "policy": "serial",
+        "gpu_util": 0.5577,
+        "io_util": 0.0737,
+        "throughput": 55.9,
+        "window_avg": 1.0,
+        "makespan_s": 71.51
+      },
+      {
+        "policy": "batch",
+        "gpu_util": 0.7761,
+        "io_util": 0.2052,
+        "throughput": 155.7,
+        "window_avg": 64.0,
+        "makespan_s": 25.7
+      },
+      {
+        "policy": "pipeline",
+        "gpu_util": 0.9997,
+        "io_util": 0.2643,
+        "throughput": 200.5,
+        "window_avg": 64.0,
+        "makespan_s": 19.95
+      },
+      {
+        "policy": "pipeline-adaptive",
+        "gpu_util": 0.9995,
+        "io_util": 0.2642,
+        "throughput": 200.5,
+        "window_avg": 5.1,
+        "makespan_s": 19.95
+      }
+    ]
+  },
+  {
+    "name": "5% 长尾 IO",
+    "config": {
+      "clips": 4000,
+      "io_workers": 6,
+      "gpu_workers": 2,
+      "io_mean_ms": 8.0,
+      "gpu_mean_ms": 10.0,
+      "io_cv": 0.35,
+      "gpu_cv": 0.15,
+      "io_spike_pct": 0.05,
+      "io_spike_factor": 8.0,
+      "batch": 64,
+      "window": 64,
+      "adaptive": true,
+      "seed": 11
+    },
+    "results": [
+      {
+        "policy": "serial",
+        "gpu_util": 0.4766,
+        "io_util": 0.0872,
+        "throughput": 47.6,
+        "window_avg": 1.0,
+        "makespan_s": 84.07
+      },
+      {
+        "policy": "batch",
+        "gpu_util": 0.6806,
+        "io_util": 0.2492,
+        "throughput": 135.9,
+        "window_avg": 64.0,
+        "makespan_s": 29.43
+      },
+      {
+        "policy": "pipeline",
+        "gpu_util": 0.9995,
+        "io_util": 0.3659,
+        "throughput": 199.6,
+        "window_avg": 64.0,
+        "makespan_s": 20.04
+      },
+      {
+        "policy": "pipeline-adaptive",
+        "gpu_util": 0.978,
+        "io_util": 0.358,
+        "throughput": 195.3,
+        "window_avg": 6.1,
+        "makespan_s": 20.48
+      }
+    ]
+  }
+]

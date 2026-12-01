@@ -1,0 +1,662 @@
+"""VDEF —— Clip 原生视频数据引擎（参考实现 / Reference prototype）.
+
+本模块实现了一套面向"海量短时序片段（Clip）"的存储与索引内核，核心特性：
+
+1. Clip 原生容器：元数据与载荷分离，Clip / Track 粒度寻址，读取时只触碰所需区间；
+2. 细粒度随机读写：按 extent 精确定位，避免整文件扫描带来的无效 IO；
+3. 毫秒级局部更新：属性修正走 WAL 追加，内容替换走 COW（写时复制）+ 原子提交，
+   不重写 GB 级原文件；
+4. MVCC 快照：训练任务持有版本快照，后台清洗/标注更新不打断训练消费；
+5. 垃圾回收与压缩：回收被替换的旧 extent，控制空间放大。
+
+注意：这是用于方案验证的单机 Python 参考实现，不追求生产级并发与分布式能力；
+接口与磁盘格式在 docs/02-技术方案.md 中有完整说明。
+"""
+
+from __future__ import annotations
+
+import copy
+import errno
+import json
+import os
+import struct
+import threading
+import time
+import weakref
+import zlib
+from typing import Dict, Iterable, List, Optional
+
+FORMAT_VERSION = 1
+MAGIC = b"VDEF\x00\x01"
+MANIFEST = "MANIFEST"
+CHUNK_HEADER = struct.Struct("<IIBBH")  # crc32, payload_len, track_id, flags, reserved
+CHUNK_HEADER_SIZE = CHUNK_HEADER.size  # 12 bytes
+TRACK_IDS = {"video": 1, "audio": 2, "text": 3, "meta": 4}
+TRACK_NAMES = {v: k for k, v in TRACK_IDS.items()}
+DEFAULT_SEGMENT_SIZE = 64 * 1024 * 1024  # 64 MiB
+CHECKPOINT_EVERY = 2048  # 超过该条数的 WAL 自动 checkpoint
+
+
+class VDEFError(Exception):
+    """引擎异常基类。"""
+
+
+class CorruptChunkError(VDEFError):
+    """校验和不匹配。"""
+
+
+class ClipNotFound(VDEFError):
+    """Clip 不存在。"""
+
+
+def _crc(payload: bytes) -> int:
+    return zlib.crc32(payload) & 0xFFFFFFFF
+
+
+def _atomic_replace(src: str, dst: str, retries: int = 20) -> None:
+    """Windows 上杀毒/索引器可能短暂持有目标文件句柄，重试 rename。"""
+    last = None
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:  # WinError 5/32：文件被占用
+            last = exc
+            time.sleep(0.005 * (attempt + 1))
+    raise last  # type: ignore[misc]
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+class Extent:
+    """一段物理载荷的定位信息（位于某个 segment 内）。"""
+
+    __slots__ = ("seg", "off", "length", "crc")
+
+    def __init__(self, seg: int, off: int, length: int, crc: int):
+        self.seg = seg
+        self.off = off
+        self.length = length
+        self.crc = crc
+
+    def to_dict(self) -> dict:
+        return {"seg": self.seg, "off": self.off, "len": self.length, "crc": self.crc}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Extent":
+        return cls(d["seg"], d["off"], d["len"], d["crc"])
+
+
+class Snapshot:
+    """某个提交版本的只读视图，训练消费方持有它读取一致的数据。"""
+
+    def __init__(self, clips: Dict[str, dict], segments: Dict[int, str], version: int):
+        self._clips = clips
+        self._segments = segments
+        self.version = version
+
+    def clip_ids(self) -> List[str]:
+        return list(self._clips)
+
+    def get_clip(self, clip_id: str, tracks: Optional[Iterable[str]] = None) -> Dict[str, bytes]:
+        rec = self._clips.get(clip_id)
+        if rec is None:
+            raise ClipNotFound(clip_id)
+        wanted = list(tracks) if tracks is not None else list(rec["tracks"])
+        out: Dict[str, bytes] = {}
+        for name in wanted:
+            ext = rec["tracks"].get(name)
+            if ext is None:
+                continue
+            out[name] = _read_extent(self._segments[ext["seg"]], Extent.from_dict(ext))
+        return out
+
+    def attrs(self, clip_id: str) -> dict:
+        return copy.deepcopy(self._clips[clip_id]["attrs"])
+
+    def find(self, tag: Optional[str] = None, video: Optional[str] = None,
+             t0: Optional[float] = None, t1: Optional[float] = None) -> List[str]:
+        hits = []
+        for cid, rec in self._clips.items():
+            if video is not None and rec["video"] != video:
+                continue
+            if t0 is not None and rec["t1"] <= t0:
+                continue
+            if t1 is not None and rec["t0"] >= t1:
+                continue
+            if tag is not None and tag not in _tags_of(rec):
+                continue
+            hits.append(cid)
+        hits.sort(key=lambda c: (self._clips[c]["video"], self._clips[c]["t0"], c))
+        return hits
+
+
+def _tags_of(rec: dict) -> List[str]:
+    return [f"{k}:{v}" for k, v in rec.get("attrs", {}).items()]
+
+
+def _read_extent(path: str, ext: Extent) -> bytes:
+    with open(path, "rb") as f:
+        f.seek(ext.off - CHUNK_HEADER_SIZE)
+        head = f.read(CHUNK_HEADER_SIZE)
+        if len(head) != CHUNK_HEADER_SIZE:
+            raise CorruptChunkError(f"chunk header truncated in {path}")
+        crc, plen, track_id, _flags, _res = CHUNK_HEADER.unpack(head)
+        if plen != ext.length:
+            raise CorruptChunkError("extent length mismatch")
+        payload = f.read(plen)
+    if len(payload) != plen:
+        raise CorruptChunkError("payload truncated")
+    if _crc(payload) != crc or crc != ext.crc:
+        raise CorruptChunkError("crc mismatch")
+    return payload
+
+
+class Engine:
+    """单写多读的 Clip 存储引擎。"""
+
+    def __init__(self, root: str, segment_size: int = DEFAULT_SEGMENT_SIZE, sync: bool = True):
+        self.root = os.path.abspath(root)
+        self.segment_size = segment_size
+        self.sync = sync
+        self._lock = threading.RLock()
+        self._clips: Dict[str, dict] = {}
+        self._segments: Dict[int, str] = {}      # seg id -> absolute path
+        self._seg_sizes: Dict[int, int] = {}     # seg id -> current size
+        self._next_seg = 1
+        self._next_clip = 1
+        self._snapshots = weakref.WeakSet()
+        self._write_failed = False
+        self._version = 0
+        self._catalog_version = 0
+        self._wal_path = os.path.join(self.root, "wal.log")
+        self._wal_lines = 0
+        self._stats = {"appends": 0, "updates": 0, "bytes_written": 0}
+        self._tag_index: Dict[str, set] = {}
+        self._video_index: Dict[str, set] = {}
+
+    # ------------------------------------------------------------------ open
+    @classmethod
+    def open(cls, root: str, create: bool = False, segment_size: int = DEFAULT_SEGMENT_SIZE,
+             sync: bool = True) -> "Engine":
+        eng = cls(root, segment_size=segment_size, sync=sync)
+        manifest_path = os.path.join(eng.root, MANIFEST)
+        if not os.path.exists(manifest_path):
+            if not create:
+                raise VDEFError(f"not a VDEF dataset: {eng.root}")
+            os.makedirs(eng.root, exist_ok=True)
+            eng._init_empty()
+            return eng
+        eng._load()
+        return eng
+
+    def _init_empty(self) -> None:
+        os.makedirs(self.root, exist_ok=True)
+        self._version = 0
+        self._catalog_version = 0
+        self._write_catalog(0)
+        self._write_manifest(0, catalog="catalog.000000.json")
+        open(self._wal_path, "wb").close()
+
+    def _load(self) -> None:
+        with open(os.path.join(self.root, MANIFEST), "r", encoding="utf-8") as f:
+            man = json.load(f)
+        if man.get("format") != FORMAT_VERSION:
+            raise VDEFError("unsupported format version")
+        self._version = man["version"]
+        self._segments = {int(s["id"]): os.path.join(self.root, s["file"]) for s in man["segments"]}
+        self._seg_sizes = {int(s["id"]): int(s["size"]) for s in man["segments"]}
+        self._next_seg = max(self._segments, default=0) + 1
+
+        cat_path = os.path.join(self.root, man["catalog"])
+        if not os.path.exists(cat_path):
+            raise VDEFError(f"catalog missing: {man['catalog']}")
+        with open(cat_path, "r", encoding="utf-8") as f:
+            cat = json.load(f)
+        self._catalog_version = cat["version"]
+        self._clips = cat["clips"]
+        self._replay_wal()
+        self._next_clip = max(self._next_clip, man.get("next_clip", 1))
+        for cid in self._clips:
+            self._reserve_clip_id(cid)
+        for sid, path in self._segments.items():
+            committed_size = self._seg_sizes[sid]
+            actual_size = os.path.getsize(path)
+            if actual_size < committed_size:
+                raise CorruptChunkError(f"segment shorter than committed size: {path}")
+            if actual_size > committed_size:
+                with open(path, "r+b") as f:
+                    f.truncate(committed_size)
+                    if self.sync:
+                        os.fsync(f.fileno())
+        self._rebuild_indexes()
+
+    def _replay_wal(self) -> None:
+        try:
+            with open(self._wal_path, "rb") as f:
+                raw = f.read()
+        except FileNotFoundError:
+            raw = b""
+        expected = self._catalog_version + 1
+        if expected > self._version + 1:
+            raise VDEFError("catalog version exceeds manifest version")
+        keep = []
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            try:
+                op = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                break  # Only discard a torn tail after the full committed prefix.
+            version = op.get("v") if isinstance(op, dict) else None
+            if type(version) is not int or version <= 0:
+                break
+            if version > self._version:
+                break
+            if version <= self._catalog_version:
+                continue
+            if version != expected:
+                raise VDEFError(f"WAL version gap: expected {expected}, got {version}")
+            self._apply(op)
+            keep.append(line + b"\n")
+            expected += 1
+        if expected != self._version + 1:
+            raise VDEFError(f"WAL missing committed version {expected}")
+        retained = b"".join(keep)
+        if retained != raw:
+            tmp = self._wal_path + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(retained)
+                f.flush()
+                os.fsync(f.fileno())
+            _atomic_replace(tmp, self._wal_path)
+        self._wal_lines = len(keep)
+
+    # --------------------------------------------------------------- indexes
+    def _rebuild_indexes(self) -> None:
+        self._tag_index = {}
+        self._video_index = {}
+        for cid, rec in self._clips.items():
+            self._index_add(cid, rec)
+
+    def _index_add(self, cid: str, rec: dict) -> None:
+        self._video_index.setdefault(rec["video"], set()).add(cid)
+        for tag in _tags_of(rec):
+            self._tag_index.setdefault(tag, set()).add(cid)
+
+    def _index_remove(self, cid: str, rec: dict) -> None:
+        video = rec["video"]
+        videos = self._video_index[video]
+        videos.discard(cid)
+        if not videos:
+            del self._video_index[video]
+        self._remove_tags(cid, _tags_of(rec))
+
+    def _remove_tags(self, cid: str, tags: Iterable[str]) -> None:
+        for tag in tags:
+            bucket = self._tag_index.get(tag)
+            if bucket is not None:
+                bucket.discard(cid)
+                if not bucket:
+                    self._tag_index.pop(tag, None)
+
+    # ----------------------------------------------------------------- write
+    def _require_writable(self) -> None:
+        if self._write_failed:
+            raise VDEFError("write interrupted; reopen the dataset before writing again")
+
+    def _reserve_clip_id(self, cid: str) -> None:
+        suffix = cid[1:]
+        if cid.startswith("c") and suffix.isascii() and suffix.isdecimal() and len(suffix) <= 20:
+            self._next_clip = max(self._next_clip, int(suffix) + 1)
+
+    def add_clip(self, video: str, t0: float, t1: float, tracks: Dict[str, bytes],
+                 attrs: Optional[dict] = None, clip_id: Optional[str] = None) -> str:
+        if not tracks:
+            raise ValueError("at least one track is required")
+        with self._lock:
+            self._require_writable()
+            cid = clip_id or f"c{self._next_clip:08d}"
+            if cid in self._clips:
+                raise VDEFError(f"duplicate clip id {cid}")
+            rec = {"id": cid, "video": video, "t0": float(t0), "t1": float(t1),
+                   "tracks": {}, "attrs": dict(attrs or {}), "created": time.time()}
+            for name, payload in tracks.items():
+                if name not in TRACK_IDS:
+                    raise ValueError(f"unknown track {name!r}")
+                ext = self._append_payload(name, payload)
+                rec["tracks"][name] = ext.to_dict()
+            self._reserve_clip_id(cid)
+            self._commit({"op": "add_clip", "clip": rec})
+            self._index_add(cid, self._clips[cid])
+            self._stats["appends"] += 1
+            return cid
+
+    def update_attrs(self, clip_id: str, attrs: dict) -> float:
+        """毫秒级属性更新：只追加一条 WAL，不触碰任何载荷。"""
+        with self._lock:
+            if clip_id not in self._clips:
+                raise ClipNotFound(clip_id)
+            record = self._clips[clip_id]
+            old_tags = set(_tags_of(record))
+            t = time.perf_counter()
+            self._commit({"op": "set_attrs", "id": clip_id, "attrs": attrs})
+            dt = (time.perf_counter() - t) * 1000.0
+            new_tags = set(_tags_of(record))
+            self._remove_tags(clip_id, old_tags - new_tags)
+            for tag in new_tags - old_tags:
+                self._tag_index.setdefault(tag, set()).add(clip_id)
+            self._stats["updates"] += 1
+            return dt
+
+    def replace_track(self, clip_id: str, track: str, payload: bytes) -> float:
+        """内容替换：COW 追加新 extent，旧 extent 留给 GC。"""
+        if track not in TRACK_IDS:
+            raise ValueError(f"unknown track {track!r}")
+        with self._lock:
+            if clip_id not in self._clips:
+                raise ClipNotFound(clip_id)
+            t = time.perf_counter()
+            ext = self._append_payload(track, payload)
+            self._commit({"op": "set_track", "id": clip_id, "track": track, "extent": ext.to_dict()})
+            return (time.perf_counter() - t) * 1000.0
+
+    def delete_clip(self, clip_id: str) -> None:
+        with self._lock:
+            rec = self._clips.get(clip_id)
+            if rec is None:
+                raise ClipNotFound(clip_id)
+            self._commit({"op": "del_clip", "id": clip_id})
+            self._index_remove(clip_id, rec)
+
+    def _append_payload(self, track: str, payload: bytes) -> Extent:
+        self._require_writable()
+        seg_id = self._current_segment()
+        path = self._segments[seg_id]
+        off = self._seg_sizes.get(seg_id, 0)
+        crc = _crc(payload)
+        header = CHUNK_HEADER.pack(crc, len(payload), TRACK_IDS[track], 0, 0)
+        try:
+            with open(path, "ab") as f:
+                f.write(header)
+                f.write(payload)
+                f.flush()
+                if self.sync:
+                    os.fsync(f.fileno())
+        except OSError:
+            self._write_failed = True
+            raise
+        self._seg_sizes[seg_id] = off + CHUNK_HEADER_SIZE + len(payload)
+        self._stats["bytes_written"] += CHUNK_HEADER_SIZE + len(payload)
+        return Extent(seg_id, off + CHUNK_HEADER_SIZE, len(payload), crc)
+
+    def _current_segment(self) -> int:
+        seg_id = self._next_seg - 1
+        if seg_id < 1 or self._seg_sizes.get(seg_id, 0) >= self.segment_size:
+            seg_id = self._new_segment()
+        return seg_id
+
+    def _new_segment(self) -> int:
+        seg_id = self._next_seg
+        self._next_seg += 1
+        fname = f"seg-{seg_id:06d}.vdchunk"
+        path = os.path.join(self.root, fname)
+        with open(path, "wb"):
+            pass
+        self._segments[seg_id] = path
+        self._seg_sizes[seg_id] = 0
+        return seg_id
+
+    # ---------------------------------------------------------------- commit
+    def _commit(self, op: dict) -> None:
+        self._require_writable()
+        new_version = self._version + 1
+        op = dict(op)
+        op["v"] = new_version
+        line = _dumps(op) + "\n"
+        try:
+            with open(self._wal_path, "a", encoding="utf-8") as f:
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+            self._write_manifest(new_version)
+        except OSError:
+            self._write_failed = True
+            raise
+        self._version = new_version
+        self._wal_lines += 1
+        self._apply(op)
+        if self._wal_lines >= CHECKPOINT_EVERY:
+            try:
+                self.checkpoint()
+            except OSError:
+                pass  # The WAL commit is already visible; retry maintenance later.
+
+    def _write_manifest(self, version: int, catalog: Optional[str] = None) -> None:
+        if catalog is None:
+            catalog = self._manifest_catalog_name()
+        man = {
+            "format": FORMAT_VERSION,
+            "version": version,
+            "next_clip": self._next_clip,
+            "catalog": catalog,
+            "segments": [
+                {"id": sid, "file": os.path.basename(p), "size": self._seg_sizes.get(sid, 0)}
+                for sid, p in sorted(self._segments.items())
+            ],
+            "updated": time.time(),
+        }
+        tmp = os.path.join(self.root, MANIFEST + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(_dumps(man))
+            f.flush()
+            os.fsync(f.fileno())
+        _atomic_replace(tmp, os.path.join(self.root, MANIFEST))
+
+    def _manifest_catalog_name(self) -> str:
+        return f"catalog.{self._catalog_version:06d}.json"
+
+    def _write_catalog(self, version: int) -> None:
+        name = f"catalog.{version:06d}.json"
+        tmp = os.path.join(self.root, name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(_dumps({"version": version, "clips": self._clips}))
+            f.flush()
+            os.fsync(f.fileno())
+        _atomic_replace(tmp, os.path.join(self.root, name))
+
+    def _apply(self, op: dict) -> None:
+        kind = op["op"]
+        if kind == "add_clip":
+            rec = op["clip"]
+            self._clips[rec["id"]] = rec
+        elif kind == "set_attrs":
+            self._clips[op["id"]]["attrs"].update(op["attrs"])
+        elif kind == "set_track":
+            self._clips[op["id"]]["tracks"][op["track"]] = op["extent"]
+        elif kind == "del_clip":
+            self._clips.pop(op["id"], None)
+        else:
+            raise VDEFError(f"unknown op {kind!r}")
+
+    # ------------------------------------------------------------------ read
+    def get_clip(self, clip_id: str, tracks: Optional[Iterable[str]] = None) -> Dict[str, bytes]:
+        with self._lock:
+            rec = self._clips.get(clip_id)
+            if rec is None:
+                raise ClipNotFound(clip_id)
+            segments = dict(self._segments)
+            rec = copy.deepcopy(rec)
+        wanted = list(tracks) if tracks is not None else list(rec["tracks"])
+        out = {}
+        for name in wanted:
+            ext = rec["tracks"].get(name)
+            if ext is None:
+                continue
+            out[name] = _read_extent(segments[ext["seg"]], Extent.from_dict(ext))
+        return out
+
+    def attrs(self, clip_id: str) -> dict:
+        with self._lock:
+            if clip_id not in self._clips:
+                raise ClipNotFound(clip_id)
+            return copy.deepcopy(self._clips[clip_id]["attrs"])
+
+    def query(self, tag: Optional[str] = None, video: Optional[str] = None,
+              t0: Optional[float] = None, t1: Optional[float] = None,
+              limit: Optional[int] = None) -> List[str]:
+        with self._lock:
+            if tag is not None:
+                candidates = set(self._tag_index.get(tag, set()))
+                if video is not None:
+                    candidates &= set(self._video_index.get(video, []))
+            elif video is not None:
+                candidates = set(self._video_index.get(video, []))
+            else:
+                candidates = set(self._clips)
+            hits = []
+            for cid in candidates:
+                rec = self._clips[cid]
+                if t0 is not None and rec["t1"] <= t0:
+                    continue
+                if t1 is not None and rec["t0"] >= t1:
+                    continue
+                hits.append(cid)
+            hits.sort(key=lambda c: (self._clips[c]["video"], self._clips[c]["t0"], c))
+        return hits if limit is None else hits[:limit]
+
+    def snapshot(self) -> Snapshot:
+        with self._lock:
+            clips = copy.deepcopy(self._clips)
+            segs = dict(self._segments)
+            snapshot = Snapshot(clips, segs, self._version)
+            self._snapshots.add(snapshot)
+            return snapshot
+
+    # ------------------------------------------------------------ maintenance
+    def checkpoint(self) -> None:
+        """把 WAL 中的增量合并进全量 catalog，并截断 WAL。"""
+        with self._lock:
+            self._require_writable()
+            old_catalog = self._manifest_catalog_name()
+            new_name = f"catalog.{self._version:06d}.json"
+            # 先写新 catalog，再切换 MANIFEST，最后删除旧 catalog：
+            # 任一时刻崩溃，MANIFEST 都指向一个完整文件。
+            self._write_catalog(self._version)
+            self._write_manifest(self._version, catalog=new_name)
+            self._catalog_version = self._version
+            if old_catalog != new_name:
+                try:
+                    os.remove(os.path.join(self.root, old_catalog))
+                except OSError:
+                    pass
+            try:
+                open(self._wal_path, "w", encoding="utf-8").close()
+            except OSError:
+                return  # Entries at or below the catalog version are already covered.
+            self._wal_lines = 0
+
+    def compact(self) -> dict:
+        """重写存活 extent，回收被替换的旧数据（单线程、离线执行）。"""
+        with self._lock:
+            self._require_writable()
+            if self._snapshots:
+                raise VDEFError("release active snapshots before compaction")
+            before = self.stats()
+            new_clips = copy.deepcopy(self._clips)
+            new_segments: Dict[int, str] = {}
+            new_sizes: Dict[int, int] = {}
+            cursor = {"id": self._next_seg, "size": 0}
+
+            def ensure(need: int) -> int:
+                sid = cursor["id"]
+                if sid not in new_segments:
+                    new_segments[sid] = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
+                    open(new_segments[sid], "wb").close()
+                    new_sizes[sid] = 0
+                if cursor["size"] + need > self.segment_size and cursor["size"] > 0:
+                    cursor["id"] += 1
+                    cursor["size"] = 0
+                    sid = cursor["id"]
+                    if sid not in new_segments:
+                        new_segments[sid] = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
+                        open(new_segments[sid], "wb").close()
+                        new_sizes[sid] = 0
+                return sid
+
+            for rec in new_clips.values():
+                for name, raw in list(rec["tracks"].items()):
+                    ext = Extent.from_dict(raw)
+                    payload = _read_extent(self._segments[ext.seg], ext)
+                    sid = ensure(CHUNK_HEADER_SIZE + len(payload))
+                    path = new_segments[sid]
+                    off = cursor["size"]
+                    header = CHUNK_HEADER.pack(_crc(payload), len(payload), TRACK_IDS[name], 0, 0)
+                    with open(path, "ab") as f:
+                        f.write(header)
+                        f.write(payload)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    cursor["size"] = off + CHUNK_HEADER_SIZE + len(payload)
+                    new_sizes[sid] = cursor["size"]
+                    rec["tracks"][name] = Extent(sid, off + CHUNK_HEADER_SIZE,
+                                                 len(payload), _crc(payload)).to_dict()
+
+            old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
+            self._clips, self._segments, self._seg_sizes = new_clips, new_segments, new_sizes
+            self._version += 1
+            try:
+                self.checkpoint()
+            except OSError:
+                self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
+                self._version -= 1
+                raise
+            self._next_seg = max(new_segments, default=0) + 1
+            for sid, path in old_segments.items():
+                if sid not in new_segments:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+            after = self.stats()
+            return {"before": before, "after": after,
+                    "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"]}
+
+    def stats(self) -> dict:
+        with self._lock:
+            live = 0
+            for rec in self._clips.values():
+                for ext in rec["tracks"].values():
+                    live += ext["len"] + CHUNK_HEADER_SIZE
+            allocated = sum(self._seg_sizes.values())
+            videos = len({r["video"] for r in self._clips.values()})
+            return {
+                "version": self._version,
+                "clips": len(self._clips),
+                "videos": videos,
+                "live_bytes": live,
+                "allocated_bytes": allocated,
+                "dead_bytes": max(0, allocated - live),
+                "wal_bytes": os.path.getsize(self._wal_path) if os.path.exists(self._wal_path) else 0,
+                "segments": len(self._segments),
+                "tag_keys": len(self._tag_index),
+                "appends": self._stats["appends"],
+                "updates": self._stats["updates"],
+                "bytes_written": self._stats["bytes_written"],
+            }
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self.checkpoint()
+            except Exception:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False

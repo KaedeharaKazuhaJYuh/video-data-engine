@@ -1,0 +1,72 @@
+{
+  "config": {
+    "videos": 16,
+    "clips_per_video": 16,
+    "reads": 100,
+    "updates": 200,
+    "replaces": 40
+  },
+  "ingest": {
+    "clips": 256,
+    "payload_bytes": 76021760,
+    "seconds": 2.201,
+    "clips_per_second": 116.3,
+    "mib_per_second": 32.93
+  },
+  "monolith_bytes": 67108864,
+  "random_read": {
+    "vdef_mean_ms": 0.318,
+    "vdef_p50_ms": 0.293,
+    "vdef_p95_ms": 0.504,
+    "offset_mean_ms": 0.256,
+    "offset_p95_ms": 0.322,
+    "vdef_bytes_per_read": 262144,
+    "monolith_mean_ms": 19.046,
+    "monolith_bytes_per_read": 67108864,
+    "bytes_ratio": 256.0
+  },
+  "attr_update": {
+    "count": 200,
+    "sqlite_mean_ms": 0.59,
+    "sqlite_p95_ms": 0.929,
+    "vdef_mean_ms": 3.994,
+    "vdef_p50_ms": 3.955,
+    "vdef_p95_ms": 4.84,
+    "vdef_bytes_per_update": 788,
+    "monolith_mean_ms": 47.027,
+    "monolith_bytes_per_update": 67108864,
+    "write_amplification_ratio": 85163.5
+  },
+  "track_replace": {
+    "count": 40,
+    "mean_ms": 5.471,
+    "p95_ms": 7.493,
+    "bytes_written": 10485760
+  },
+  "compaction": {
+    "dead_bytes_before": 10486240,
+    "reclaimed_bytes": 10486240,
+    "dead_ratio_before": 0.121
+  },
+  "snapshot": {
+    "snapshot_version": 497,
+    "engine_version": 498,
+    "snapshot_sees": "fixed1",
+    "engine_sees": "latest",
+    "isolated": true
+  },
+  "final_stats": {
+    "version": 498,
+    "clips": 256,
+    "videos": 16,
+    "live_bytes": 76030976,
+    "allocated_bytes": 76030976,
+    "dead_bytes": 0,
+    "wal_bytes": 0,
+    "segments": 2,
+    "tag_keys": 233,
+    "appends": 256,
+    "updates": 201,
+    "bytes_written": 86517216
+  }
+}
