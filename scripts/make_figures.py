@@ -269,15 +269,6 @@ def main() -> None:
     for fn in (fig_architecture, fig_layout, fig_update):
         print(fn())
 
-    # 供 PPT 使用的去标题版本（避免与幻灯片标题重复）
-    crops = [
-        ("architecture.png", "architecture-slide.png", 0, 100, 1800, 1180),
-        ("layout.png", "layout-slide.png", 0, 120, 1800, 845),
-    ]
-    for src, dst, left, top, right, bottom in crops:
-        img = Image.open(os.path.join(ASSETS, src))
-        img.crop((left, top, right, bottom)).save(os.path.join(ASSETS, dst), optimize=True)
-        print(os.path.join(ASSETS, dst))
 
 
 if __name__ == "__main__":
