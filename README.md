@@ -33,24 +33,52 @@ Generated clips contain synthetic bytes and exercise storage behavior. See [VDEF
 python -m unittest discover -s tests -v
 python -m vde.bench --root .bench-data --videos 16 --clips-per-video 16
 python bench/run_scheduler.py
+python -m bench.scale_eval --clips 1000 10000 --read-ratios 90 50 10 --snapshot-counts 1 2
+python -m bench.scale_eval --clips 100000 --read-ratios 90 50 10 --snapshot-counts 1 --out bench/scale_100k.json
 ```
 
 The microbenchmark uses synthetic payloads and reports results for one host and run configuration. It is not evidence of production training throughput. The scheduler program is a discrete-event simulation, not a measurement of real GPU utilization.
 
+`bench/scale_eval.py` reports P50/P95/P99 for random reads and attribute updates, read-heavy and write-heavy operation mixes, snapshot creation/metadata proxies, and compaction cost at requested Clip counts. It includes SQLite and an indexed tar-shard baseline. It does not use the WebDataset Python package and has no Lance adapter yet.
+
+The checked-in 1K/10K/100K runs use one 1 KiB Track per Clip and 90/50/10% read mixes. VDEF and SQLite use synchronous durability settings. The tar comparator is an uncompressed, indexed tar shard in the WebDataset layout. The table gives the 50/50 mix P50 and ranges of P95 across the tested read mixes. Times are milliseconds.
+
+| Clips | Read P50 VDEF / SQLite / tar | Read P95 range VDEF / SQLite / tar | Update P50 VDEF / SQLite | Snapshot create, one snapshot | COW compaction |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1K | 0.015 / 0.003 / 0.023 | 0.023–0.037 / 0.005–0.008 / 0.043–0.066 | 0.033 / 0.008 | 8–10 ms | 21–26 ms |
+| 10K | 0.020 / 0.006 / 0.176 | 0.032–0.049 / 0.011–0.012 / 0.332–0.356 | 0.033 / 0.009 | 87–99 ms | 224–239 ms |
+| 100K | 0.031 / 0.014 / 1.416 | 0.063–0.096 / 0.026–0.036 / 3.172–3.565 | 0.036 / 0.011 | 1.1–1.3 s | 2.7–2.9 s |
+
+These are single-run measurements with warm OS caches. SQLite is faster on the tested Clip lookup and attribute update. Tar extraction slows as the index and shard grow. This does not establish a general ranking of these storage systems. Repeat the runs on the target machine before drawing performance conclusions. Detailed outputs are checked in under `prototype/bench/scale_results.json` and `prototype/bench/scale_100k.json`.
+
+## Real media ingestion and PyTorch
+
+FFmpeg and FFprobe are needed for local video ingestion. The ingester samples a JPEG frame at each Clip midpoint, extracts matching mono 16 kHz signed 16-bit PCM when audio exists, and writes a JSON time-alignment record to the text Track.
+
+```bash
+python -m vde.media_cli ./videos ./dataset --clip-seconds 2
+```
+
+The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. Install PyTorch separately to wrap it with `torch.utils.data.DataLoader`. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
+
+The integration test uses a synthetic FFmpeg video and audio signal. No external video corpus, transcript/ASR model, GPU, or real training benchmark is bundled. Results from the synthetic media test validate ingestion and data loading only.
+
 ## Research roadmap
 
 1. **Correctness**. Stabilize VDEF-1, recovery and fault-injection coverage.
-2. **Comparative evaluation**. Test 1K, 10K and 100K Clips, latency percentiles, read/write mixes, snapshot and compaction costs, and ablations against appropriate baselines.
-3. **Training workloads**. Add real media ingestion and PyTorch data loading when FFmpeg, PyTorch, and a licensed dataset are available. Measure real loader wait and training throughput.
+2. **Comparative evaluation**. The SQLite scaling harness is now available for 1K, 10K and 100K synthetic Clips, latency percentiles, read/write mixes, snapshot counts, and compaction. Lance, WebDataset, and WAL/COW/MVCC ablations remain to be added.
+3. **Training workloads**. FFmpeg ingestion and a snapshot-backed PyTorch Dataset adapter are available. A licensed real-video corpus and PyTorch installation are still required to measure real loader wait and training throughput.
 4. **Scale-out**. Evaluate metadata memory, native hot paths, sharded indexes, object storage, tiering, and only then multi-writer consistency.
 
-Currently only phase-one hardening and a small synthetic microbenchmark are present. SQLite/WebDataset/Lance comparisons at scale and real-video/GPU training measurements remain to be run.
+Current validation includes phase-one correctness tests, a synthetic scale harness, and an FFmpeg-generated media integration test. Full 1K/10K/100K runs, WebDataset/Lance comparisons, ablations, and real-corpus/GPU training measurements remain to be run.
 
 ## Repository map
 
 - `prototype/vde/` — storage engine, command-line interface, microbenchmark, scheduler simulation
 - `prototype/tests/` — persistence, isolation, corruption, and fault-injection tests
 - `prototype/bench/` — benchmark inputs and sample outputs
+- `prototype/vde/media.py`, `media_cli.py`, `torch_dataset.py` — FFmpeg ingestion and optional training adapter
+- `prototype/bench/scale_eval.py` — scale, latency, mixed workload, snapshot, and SQLite comparison harness
 - `docs/VDEF-1-format.md` — format contract
 - `docs/02-技术方案.md`, `docs/03-评测方案.md` — technical and evaluation designs
 

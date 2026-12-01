@@ -1,0 +1,137 @@
+{
+  "results": [
+    {
+      "clips": 100000,
+      "read_percent": 90,
+      "ingest_seconds": 12.933,
+      "vdef_read_ms": {
+        "p50": 0.0399,
+        "p95": 0.0936,
+        "p99": 0.1382
+      },
+      "sqlite_read_ms": {
+        "p50": 0.0181,
+        "p95": 0.0361,
+        "p99": 0.0791
+      },
+      "webdataset_tar_read_ms": {
+        "p50": 1.6315,
+        "p95": 3.5652,
+        "p99": 4.2718
+      },
+      "vdef_update_ms": {
+        "p50": 0.0368,
+        "p95": 0.0834,
+        "p99": 0.1302
+      },
+      "sqlite_update_ms": {
+        "p50": 0.0117,
+        "p95": 0.0175,
+        "p99": 0.0368
+      },
+      "cow_replace_ms": {
+        "p50": 0.0315,
+        "p95": 0.0761,
+        "p99": 0.1687
+      },
+      "snapshot_count": 1,
+      "snapshot_clip_count_total": 100000,
+      "snapshot_metadata_bytes_json_proxy_total": 19242183,
+      "snapshot_create_ms": 1300.874,
+      "compaction_ms": 2897.948,
+      "dead_bytes_before_compaction": 1036000,
+      "reclaimed_bytes": 1036000,
+      "sqlite_sync": "FULL",
+      "vdef_sync": true
+    },
+    {
+      "clips": 100000,
+      "read_percent": 50,
+      "ingest_seconds": 13.091,
+      "vdef_read_ms": {
+        "p50": 0.0311,
+        "p95": 0.0628,
+        "p99": 0.0819
+      },
+      "sqlite_read_ms": {
+        "p50": 0.0143,
+        "p95": 0.0258,
+        "p99": 0.0404
+      },
+      "webdataset_tar_read_ms": {
+        "p50": 1.4155,
+        "p95": 3.1723,
+        "p99": 3.4948
+      },
+      "vdef_update_ms": {
+        "p50": 0.036,
+        "p95": 0.0887,
+        "p99": 0.1381
+      },
+      "sqlite_update_ms": {
+        "p50": 0.0107,
+        "p95": 0.0183,
+        "p99": 0.0649
+      },
+      "cow_replace_ms": {
+        "p50": 0.0316,
+        "p95": 0.0562,
+        "p99": 0.1108
+      },
+      "snapshot_count": 1,
+      "snapshot_clip_count_total": 100000,
+      "snapshot_metadata_bytes_json_proxy_total": 19274454,
+      "snapshot_create_ms": 1074.996,
+      "compaction_ms": 2866.147,
+      "dead_bytes_before_compaction": 1036000,
+      "reclaimed_bytes": 1036000,
+      "sqlite_sync": "FULL",
+      "vdef_sync": true
+    },
+    {
+      "clips": 100000,
+      "read_percent": 10,
+      "ingest_seconds": 13.87,
+      "vdef_read_ms": {
+        "p50": 0.0393,
+        "p95": 0.0961,
+        "p99": 0.1365
+      },
+      "sqlite_read_ms": {
+        "p50": 0.0173,
+        "p95": 0.0343,
+        "p99": 0.0866
+      },
+      "webdataset_tar_read_ms": {
+        "p50": 1.4415,
+        "p95": 3.4955,
+        "p99": 4.0802
+      },
+      "vdef_update_ms": {
+        "p50": 0.0364,
+        "p95": 0.1039,
+        "p99": 0.1716
+      },
+      "sqlite_update_ms": {
+        "p50": 0.0106,
+        "p95": 0.0181,
+        "p99": 0.0707
+      },
+      "cow_replace_ms": {
+        "p50": 0.0318,
+        "p95": 0.0674,
+        "p99": 0.1316
+      },
+      "snapshot_count": 1,
+      "snapshot_clip_count_total": 100000,
+      "snapshot_metadata_bytes_json_proxy_total": 19306637,
+      "snapshot_create_ms": 1269.499,
+      "compaction_ms": 2699.482,
+      "dead_bytes_before_compaction": 1036000,
+      "reclaimed_bytes": 1036000,
+      "sqlite_sync": "FULL",
+      "vdef_sync": true
+    }
+  ],
+  "note": "Synthetic payload benchmark. VDEF fsyncs payloads, WAL and Manifest. SQLite uses WAL with synchronous=FULL and commits each update. The WebDataset-style tar baseline keeps a member index and reads from an uncompressed tar shard. Host, filesystem and cache state affect results. Not production training evidence."
+}
