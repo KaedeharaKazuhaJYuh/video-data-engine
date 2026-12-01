@@ -614,7 +614,6 @@ class Engine:
             if rec is None:
                 raise ClipNotFound(clip_id)
             segments = dict(self._segments)
-            rec = copy.deepcopy(rec)
         wanted = list(tracks) if tracks is not None else list(rec["tracks"])
         out = {}
         for name in wanted:
