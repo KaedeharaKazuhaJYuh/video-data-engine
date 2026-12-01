@@ -53,13 +53,7 @@ Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linu
 
 The five-sample P95 is a small-run estimate and is sensitive to host scheduling. The benchmark runs again in CI; compare the same commit and runner before attributing differences to code.
 
-| Clips | Read P50 VDEF / SQLite / tar | Read P95 range VDEF / SQLite / tar | Update P50 VDEF / SQLite | Snapshot create, one snapshot | COW compaction |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1K | 0.014 / 0.003 / 0.018 | 0.018–0.033 / 0.004–0.006 / 0.030–0.032 | 0.032 / 0.007 | 7–12 ms | 24–26 ms |
-| 10K | 0.020 / 0.006 / 0.129 | 0.030–0.049 / 0.011 / 0.234–0.266 | 0.033 / 0.009 | 90–100 ms | 232–299 ms |
-| 100K | 0.034 / 0.015 / 1.329 | 0.069–0.079 / 0.027–0.043 / 3.064–3.484 | 0.035 / 0.009 | 1.0–1.3 s | 2.7–2.9 s |
-
-These are single-run measurements with warm OS caches. SQLite is faster on the tested Clip lookup and attribute update. Tar extraction slows as the index and shard grow. This does not establish a general ranking of these storage systems. Repeat the runs on the target machine before drawing performance conclusions. Detailed outputs are checked in under `prototype/bench/scale_results.json` and `prototype/bench/scale_100k.json`.
+The previously published mixed-workload table was removed: its evaluator had a syntax defect and ran reads and updates in separate batches. The corrected harness now interleaves operations and has a passing smoke run; the full 1K/10K/100K mixed-workload matrix still needs to be rerun before publishing replacement comparison numbers. The Tar comparator is explicitly an indexed, uncompressed-Tar random read, not a WebDataset result.
 
 ### Optional Rust batch reader
 
@@ -74,6 +68,17 @@ python -m bench.native_read --iterations 1000
 ```
 
 It batches Tracks stored in the same Segment, validates VDEF-1 headers and CRC-32, and releases the Python GIL during reads. Without the extension, the existing Python path is used. Run the benchmark on the target host before drawing conclusions; no speedup is claimed without measurements.
+
+The GitHub Actions run on commit `328e7a6` measured 1,000 warm-cache calls over one Clip with four Tracks (335,872 payload bytes), on one Linux runner:
+
+| Reader | P50 ms | P95 ms | P99 ms | Mean ms |
+| --- | ---: | ---: | ---: | ---: |
+| Rust batch reader | 0.120891 | 0.166319 | 0.191959 | 0.127775 |
+| Python fallback | 0.090187 | 0.102376 | 0.107088 | 0.092036 |
+
+For this workload, Rust P50 latency was about 34% higher (Python/Rust P50 ratio 0.746). This is one synthetic host run, not a general performance conclusion. The benchmark and CI now fail if the extension is unavailable, so a green result includes an actual native comparison.
+
+
 
 ## Real media ingestion and PyTorch
 
@@ -94,13 +99,13 @@ The integration test uses a synthetic FFmpeg video and audio signal. No external
 3. **Training workloads**. FFmpeg ingestion and a snapshot-backed PyTorch Dataset adapter are available. A licensed real-video corpus and PyTorch installation are still required to measure real loader wait and training throughput.
 4. **Scale-out**. Evaluate metadata memory, native hot paths, sharded indexes, object storage, tiering, and only then multi-writer consistency.
 
-Current validation includes phase-one correctness tests, a synthetic scale harness, and an FFmpeg-generated media integration test. Full 1K/10K/100K runs, WebDataset/Lance comparisons, ablations, and real-corpus/GPU training measurements remain to be run.
+Current validation includes phase-one correctness tests, a synthetic scale harness, 1K/10K/100K snapshot measurements, and passing FFmpeg plus CPU PyTorch DataLoader integration in GitHub Actions. The full mixed-workload matrix, WebDataset/Lance comparisons, ablations, and real-corpus/GPU training measurements remain to be run.
 
 ## Phase 4 progress
 
 Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
 
-The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapshots. It reports Python allocation tracing (not total process RSS); sync is disabled only during fixture ingestion, and the timed region includes snapshot creation only. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now provides a native path for same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
+The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapshots. It reports Python allocation tracing (not total process RSS); sync is disabled only during fixture ingestion, and the timed region includes snapshot creation only. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. The optional Rust batch reader is correct, but the first CI microbenchmark below was slower than the Python fallback; treat it as an experimental path, not an optimization win.
 
 ## Repository map
 
