@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python bench/scale_eval.py --snapshot-only --clips 1000 10000 100000 --snapshot-counts 1 10 --repeats 5 --out /tmp/snapshot-scale.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python -m bench.scale_eval --snapshot-only --clips 1000 10000 100000 --snapshot-counts 1 10 --repeats 5 --out /tmp/snapshot-scale.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
 
   torch-dataloader:
