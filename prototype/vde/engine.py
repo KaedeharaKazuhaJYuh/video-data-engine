@@ -95,8 +95,10 @@ class Snapshot:
     """某个提交版本的只读视图，训练消费方持有它读取一致的数据。"""
 
     def __init__(self, clips: Dict[str, dict], segments: Dict[int, str], version: int):
-        self._clips = clips
-        self._segments = segments
+        # Records are immutable after publication. The outer mapping is copied
+        # so future additions/deletions do not change this view.
+        self._clips = dict(clips)
+        self._segments = dict(segments)
         self.version = version
 
     def clip_ids(self) -> List[str]:
@@ -425,7 +427,7 @@ class Engine:
             t = time.perf_counter()
             self._commit({"op": "set_attrs", "id": clip_id, "attrs": attrs})
             dt = (time.perf_counter() - t) * 1000.0
-            new_tags = set(_tags_of(record))
+            new_tags = set(_tags_of(self._clips[clip_id]))
             self._remove_tags(clip_id, old_tags - new_tags)
             for tag in new_tags - old_tags:
                 self._tag_index.setdefault(tag, set()).add(clip_id)
@@ -590,9 +592,16 @@ class Engine:
             self._validate_record(rec.get("id"), rec)
             self._clips[rec["id"]] = rec
         elif kind == "set_attrs":
-            self._clips[op["id"]]["attrs"].update(op["attrs"])
+            current = self._clips[op["id"]]
+            updated = copy.deepcopy(current)
+            updated["attrs"].update(copy.deepcopy(op["attrs"]))
+            self._clips[op["id"]] = updated
         elif kind == "set_track":
-            self._clips[op["id"]]["tracks"][op["track"]] = op["extent"]
+            current = self._clips[op["id"]]
+            updated = dict(current)
+            updated["tracks"] = dict(current["tracks"])
+            updated["tracks"][op["track"]] = dict(op["extent"])
+            self._clips[op["id"]] = updated
         elif kind == "del_clip":
             self._clips.pop(op["id"], None)
         else:
@@ -646,9 +655,7 @@ class Engine:
 
     def snapshot(self) -> Snapshot:
         with self._lock:
-            clips = copy.deepcopy(self._clips)
-            segs = dict(self._segments)
-            snapshot = Snapshot(clips, segs, self._version)
+            snapshot = Snapshot(self._clips, self._segments, self._version)
             self._snapshots.add(snapshot)
             return snapshot
 
