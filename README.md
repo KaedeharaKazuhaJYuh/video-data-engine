@@ -4,7 +4,7 @@ VDEF is a single-process Python prototype for organizing multimodal video data a
 
 ## Quick start
 
-Python 3.10+ is required. The core engine and tests use the standard library. An optional Rust extension accelerates batched multi-Track reads; without it, the Python reader remains available.
+Python 3.10+ is required. The core engine and tests use the standard library. An optional Rust extension provides batched multi-Track reads; without it, the Python reader remains available.
 
 ```bash
 git clone https://github.com/KaedeharaKazuhaJYuh/video-data-engine.git
@@ -90,7 +90,7 @@ Current validation includes phase-one correctness tests, a synthetic scale harne
 
 Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
 
-A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now handles same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
+A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now provides a native path for same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
 
 ## Repository map
 

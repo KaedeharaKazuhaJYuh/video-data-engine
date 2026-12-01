@@ -12,5 +12,8 @@ def read_extents(path, extents, segment_size):
     try:
         return _read_extents(path, extents, segment_size)
     except ValueError as exc:
+        message = str(exc)
+        if message.startswith(("segment read failed:", "segment seek failed:")):
+            raise OSError(message) from exc
         from .engine import CorruptChunkError
-        raise CorruptChunkError(str(exc)) from exc
+        raise CorruptChunkError(message) from exc
