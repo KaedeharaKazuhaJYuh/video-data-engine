@@ -44,7 +44,6 @@ class MediaIntegrationTest(unittest.TestCase):
             self.assertEqual(last["video"], "sample.mp4")
             engine.close()
 
-
     def test_duplicate_basenames_get_distinct_video_ids(self):
         with tempfile.TemporaryDirectory(prefix="vdef-media-ids-") as tmp:
             root = Path(tmp)
@@ -69,7 +68,6 @@ class MediaIntegrationTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("torch"), "PyTorch unavailable")
     def test_pytorch_dataloader_batches_ffmpeg_media(self):
-        import torch
         from torch.utils.data import DataLoader
         with tempfile.TemporaryDirectory(prefix="vdef-loader-test-") as tmp:
             root = Path(tmp)
@@ -88,7 +86,7 @@ class MediaIntegrationTest(unittest.TestCase):
                 loader = DataLoader(dataset, batch_size=2, shuffle=False, num_workers=0)
                 batch = next(iter(loader))
                 self.assertEqual(len(batch["clip_id"]), 2)
-                self.assertTrue(all(item.startswith(b"\\xff\\xd8") for item in batch["video"]))
+                self.assertTrue(all(item.startswith(b"\xff\xd8") for item in batch["video"]))
                 self.assertEqual(batch["timeline"]["start"].shape[0], 2)
                 self.assertIsInstance(batch["audio_pcm_s16le"][0], bytes)
 
