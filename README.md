@@ -34,7 +34,7 @@ python -m compileall -q vde bench tests
 python -m bench.scale_eval --quick --out /tmp/vdef-scale-smoke.json
 python -m unittest discover -s tests -v
 python -m vde.bench --root .bench-data --videos 16 --clips-per-video 16
-python bench/run_scheduler.py
+python -m bench.run_scheduler
 python -m bench.scale_eval --clips 1000 10000 --read-ratios 90 50 10 --snapshot-counts 1 2
 python -m bench.scale_eval --clips 100000 --read-ratios 90 50 10 --snapshot-counts 1 --out bench/scale_100k.json
 ```
