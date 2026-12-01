@@ -12,7 +12,6 @@ import json
 import os
 import random
 import sqlite3
-import statistics
 import tarfile
 import tempfile
 import time
@@ -45,7 +44,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
         db = sqlite3.connect(sqlite_path)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
-        db.execute("CREATE TABLE clips (id TEXT PRIMARY KEY, video TEXT, t0 REAL, payload BLOB, label TEXT)")
+        db.execute("CREATE TABLE clips (id TEXT PRIMARY KEY, video TEXT, t0 REAL, payload BLOB, label TEXT, reviewed INTEGER NOT NULL DEFAULT 0)")
         tar_path = Path(tmp) / "webdataset.tar"
 
         payload = b"v" * 1024
@@ -54,7 +53,8 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             cid = f"c{i:08d}"
             video = f"v{i // 100:06d}"
             engine.add_clip(video, float(i % 100), float(i % 100) + 1, {"video": payload}, {"label": f"l{i % 8}"}, cid)
-            db.execute("INSERT INTO clips VALUES (?, ?, ?, ?, ?)", (cid, video, float(i % 100), payload, f"l{i % 8}"))
+            db.execute("INSERT INTO clips (id, video, t0, payload, label) VALUES (?, ?, ?, ?, ?)",
+                       (cid, video, float(i % 100), payload, f"l{i % 8}"))
         db.commit()
         ingest_seconds = time.perf_counter() - start
         ids = [f"c{i:08d}" for i in range(count)]
@@ -91,7 +91,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             engine.update_attrs(cid, attrs)
             vdef_updates.append((time.perf_counter() - start) * 1000)
             start = time.perf_counter()
-            db.execute("UPDATE clips SET label=? WHERE id=?", (f"u{i % 2}", cid))
+            db.execute("UPDATE clips SET reviewed=? WHERE id=?", (i % 2, cid))
             db.commit()
             sqlite_updates.append((time.perf_counter() - start) * 1000)
 

@@ -45,9 +45,9 @@ The checked-in 1K/10K/100K runs use one 1 KiB Track per Clip and 90/50/10% read 
 
 | Clips | Read P50 VDEF / SQLite / tar | Read P95 range VDEF / SQLite / tar | Update P50 VDEF / SQLite | Snapshot create, one snapshot | COW compaction |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1K | 0.015 / 0.003 / 0.023 | 0.023–0.037 / 0.005–0.008 / 0.043–0.066 | 0.033 / 0.008 | 8–10 ms | 21–26 ms |
-| 10K | 0.020 / 0.006 / 0.176 | 0.032–0.049 / 0.011–0.012 / 0.332–0.356 | 0.033 / 0.009 | 87–99 ms | 224–239 ms |
-| 100K | 0.031 / 0.014 / 1.416 | 0.063–0.096 / 0.026–0.036 / 3.172–3.565 | 0.036 / 0.011 | 1.1–1.3 s | 2.7–2.9 s |
+| 1K | 0.014 / 0.003 / 0.018 | 0.018–0.033 / 0.004–0.006 / 0.030–0.032 | 0.032 / 0.007 | 7–12 ms | 24–26 ms |
+| 10K | 0.020 / 0.006 / 0.129 | 0.030–0.049 / 0.011 / 0.234–0.266 | 0.033 / 0.009 | 90–100 ms | 232–299 ms |
+| 100K | 0.034 / 0.015 / 1.329 | 0.069–0.079 / 0.027–0.043 / 3.064–3.484 | 0.035 / 0.009 | 1.0–1.3 s | 2.7–2.9 s |
 
 These are single-run measurements with warm OS caches. SQLite is faster on the tested Clip lookup and attribute update. Tar extraction slows as the index and shard grow. This does not establish a general ranking of these storage systems. Repeat the runs on the target machine before drawing performance conclusions. Detailed outputs are checked in under `prototype/bench/scale_results.json` and `prototype/bench/scale_100k.json`.
 
