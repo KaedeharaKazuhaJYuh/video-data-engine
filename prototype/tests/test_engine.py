@@ -159,6 +159,23 @@ class EngineTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "reopen"):
             self.eng.update_attrs(cid, {"label": "blocked"})
 
+    def test_native_batch_reader_matches_python_and_checks_crc(self):
+        from vde import native
+        if not native.AVAILABLE:
+            self.skipTest("optional Rust extension is not installed")
+        cid = self._add()
+        expected = self.eng.get_clip(cid)
+        with patch("vde.native._read_extents", return_value=None):
+            self.assertEqual(expected, self.eng.get_clip(cid))
+        ext = self.eng._clips[cid]["tracks"]["video"]
+        with open(self.eng._segments[ext["seg"]], "r+b") as stream:
+            stream.seek(ext["off"])
+            byte = stream.read(1)
+            stream.seek(ext["off"])
+            stream.write(bytes([byte[0] ^ 1]))
+        with self.assertRaises(CorruptChunkError):
+            self.eng.get_clip(cid)
+
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
         snap = self.eng.snapshot()

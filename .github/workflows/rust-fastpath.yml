@@ -1,0 +1,20 @@
+name: Rust fast path
+on:
+  push:
+    paths: ["prototype/native/**", "prototype/vde/**", "prototype/tests/**", ".github/workflows/rust-fastpath.yml"]
+  pull_request:
+    paths: ["prototype/native/**", "prototype/vde/**", "prototype/tests/**", ".github/workflows/rust-fastpath.yml"]
+jobs:
+  rust-fastpath:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python -m pip install maturin
+      - run: maturin build --release --manifest-path prototype/native/Cargo.toml --out prototype/native/wheels
+      - run: python -m pip install prototype/native/wheels/*.whl
+      - run: python -m unittest discover -s tests -v
+        working-directory: prototype

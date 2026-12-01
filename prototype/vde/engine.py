@@ -26,6 +26,8 @@ import weakref
 import zlib
 from typing import Dict, Iterable, List, Optional
 
+from . import native as _native
+
 FORMAT_VERSION = 1
 MAGIC = b"VDEF\x00\x01"
 MANIFEST = "MANIFEST"
@@ -91,6 +93,30 @@ class Extent:
         return cls(d["seg"], d["off"], d["len"], d["crc"])
 
 
+def _read_tracks(record: dict, wanted: Iterable[str], segments: Dict[int, str],
+                 segment_sizes: Optional[Dict[int, int]] = None) -> Dict[str, bytes]:
+    """Batch same-Segment Track reads in Rust when the optional extension is installed."""
+    grouped = {}
+    for name in wanted:
+        raw = record["tracks"].get(name)
+        if raw is not None:
+            grouped.setdefault(raw["seg"], []).append((name, Extent.from_dict(raw)))
+    out: Dict[str, bytes] = {}
+    for sid, items in grouped.items():
+        path = segments[sid]
+        size = segment_sizes[sid] if segment_sizes is not None else os.path.getsize(path)
+        accelerated = None
+        if len(items) > 1:
+            accelerated = _native.read_extents(
+                path, [(ext.off, ext.length, ext.crc, TRACK_IDS[name]) for name, ext in items], size)
+        if accelerated is None:
+            for name, ext in items:
+                out[name] = _read_extent(path, ext, TRACK_IDS[name], size)
+        else:
+            out.update((name, payload) for (name, _), payload in zip(items, accelerated))
+    return out
+
+
 class Snapshot:
     """某个提交版本的只读视图，训练消费方持有它读取一致的数据。"""
 
@@ -109,13 +135,7 @@ class Snapshot:
         if rec is None:
             raise ClipNotFound(clip_id)
         wanted = list(tracks) if tracks is not None else list(rec["tracks"])
-        out: Dict[str, bytes] = {}
-        for name in wanted:
-            ext = rec["tracks"].get(name)
-            if ext is None:
-                continue
-            out[name] = _read_extent(self._segments[ext["seg"]], Extent.from_dict(ext), TRACK_IDS[name], os.path.getsize(self._segments[ext["seg"]]))
-        return out
+        return _read_tracks(rec, wanted, self._segments)
 
     def attrs(self, clip_id: str) -> dict:
         return copy.deepcopy(self._clips[clip_id]["attrs"])
@@ -614,14 +634,9 @@ class Engine:
             if rec is None:
                 raise ClipNotFound(clip_id)
             segments = dict(self._segments)
+            segment_sizes = dict(self._seg_sizes)
         wanted = list(tracks) if tracks is not None else list(rec["tracks"])
-        out = {}
-        for name in wanted:
-            ext = rec["tracks"].get(name)
-            if ext is None:
-                continue
-            out[name] = _read_extent(segments[ext["seg"]], Extent.from_dict(ext), TRACK_IDS[name], os.path.getsize(self._segments[ext["seg"]]))
-        return out
+        return _read_tracks(rec, wanted, segments, segment_sizes)
 
     def attrs(self, clip_id: str) -> dict:
         with self._lock:

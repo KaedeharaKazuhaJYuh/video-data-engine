@@ -4,7 +4,7 @@ VDEF is a single-process Python prototype for organizing multimodal video data a
 
 ## Quick start
 
-Python 3.10+ is required. The core engine and tests use the standard library.
+Python 3.10+ is required. The core engine and tests use the standard library. An optional Rust extension accelerates batched multi-Track reads; without it, the Python reader remains available.
 
 ```bash
 git clone https://github.com/KaedeharaKazuhaJYuh/video-data-engine.git
@@ -51,6 +51,20 @@ The checked-in 1K/10K/100K runs use one 1 KiB Track per Clip and 90/50/10% read 
 
 These are single-run measurements with warm OS caches. SQLite is faster on the tested Clip lookup and attribute update. Tar extraction slows as the index and shard grow. This does not establish a general ranking of these storage systems. Repeat the runs on the target machine before drawing performance conclusions. Detailed outputs are checked in under `prototype/bench/scale_results.json` and `prototype/bench/scale_100k.json`.
 
+### Optional Rust batch reader
+
+From `prototype/`, build and install the optional accelerator:
+
+```bash
+python -m pip install maturin
+maturin build --release --manifest-path native/Cargo.toml --out native/wheels
+python -m pip install native/wheels/*.whl
+python -m unittest discover -s tests -v
+python -m bench.native_read --iterations 1000
+```
+
+It batches Tracks stored in the same Segment, validates VDEF-1 headers and CRC-32, and releases the Python GIL during reads. Without the extension, the existing Python path is used. Run the benchmark on the target host before drawing conclusions; no speedup is claimed without measurements.
+
 ## Real media ingestion and PyTorch
 
 FFmpeg and FFprobe are needed for local video ingestion. The ingester samples a JPEG frame at each Clip midpoint, extracts matching mono 16 kHz signed 16-bit PCM when audio exists, and writes a JSON time-alignment record to the text Track.
@@ -76,7 +90,7 @@ Current validation includes phase-one correctness tests, a synthetic scale harne
 
 Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
 
-A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, native Rust/C++ paths, object storage, tiering, and distributed writers remain future work.
+A local 10K-Clip check created 10 simultaneous snapshots in about 4 ms with roughly 2.08 MB of traced allocation. This measures Python allocations during snapshot creation, not total process RSS. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. An optional Rust batch reader now handles same-Segment multi-Track reads; its measured benefit remains hardware and workload dependent.
 
 ## Repository map
 
