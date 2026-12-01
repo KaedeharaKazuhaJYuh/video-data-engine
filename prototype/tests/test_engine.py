@@ -159,6 +159,17 @@ class EngineTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "reopen"):
             self.eng.update_attrs(cid, {"label": "blocked"})
 
+    def test_snapshot_records_are_shared_until_a_clip_changes(self):
+        cid = self._add(label="cat")
+        snap = self.eng.snapshot()
+        original = self.eng._clips[cid]
+        self.assertIs(snap._clips[cid], original)
+        self.eng.update_attrs(cid, {"label": "dog"})
+        self.assertIsNot(self.eng._clips[cid], original)
+        self.assertIs(snap._clips[cid], original)
+        self.assertEqual(snap.attrs(cid)["label"], "cat")
+        self.assertEqual(self.eng.attrs(cid)["label"], "dog")
+
     def test_persistence_and_wal_replay(self):
         cid = self._add(label="cat")
         self.eng.update_attrs(cid, {"label": "dog"})
