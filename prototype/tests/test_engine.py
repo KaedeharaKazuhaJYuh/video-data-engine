@@ -188,13 +188,13 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(envelope["format"], 1)
         envelope.pop("format")
         with open(wal, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(envelope, separators=(",", ":")) + "\\n")
+            stream.write(json.dumps(envelope, separators=(",", ":")) + "\n")
         reopened = Engine.open(self.root)
         self.assertEqual(reopened.get_clip(cid)["video"], b"V" * 4096)
         with open(wal, encoding="utf-8") as stream:
             envelope = json.loads(stream.readline())
         with open(wal, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(envelope["record"], separators=(",", ":")) + "\\n")
+            stream.write(json.dumps(envelope["record"], separators=(",", ":")) + "\n")
         reopened = Engine.open(self.root)
         self.assertEqual(reopened.attrs(cid)["label"], "cat")
 
@@ -208,7 +208,7 @@ class EngineTest(unittest.TestCase):
         body = json.dumps(op, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         envelope["crc32"] = zlib.crc32(body) & 0xFFFFFFFF
         with open(wal, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\\n")
+            stream.write(json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n")
         with self.assertRaisesRegex(Exception, "invalid committed WAL operation"):
             Engine.open(self.root)
 
