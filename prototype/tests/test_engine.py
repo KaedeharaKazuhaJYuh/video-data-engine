@@ -449,6 +449,28 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.eng.attrs(cid)["label"], "during-compaction")
         self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
 
+    def test_snapshot_pickle_uses_file_backed_metadata(self):
+        import gc
+        import pickle
+
+        cid = self._add(label="cat")
+        snapshot = self.eng.snapshot()
+        encoded = pickle.dumps(snapshot)
+        self.assertLess(len(encoded), 4096)
+        restored = pickle.loads(encoded)
+        self.assertEqual(restored.clip_ids(), [cid])
+        self.assertEqual(restored.attrs(cid)["label"], "cat")
+        self.assertEqual(restored.get_clip(cid, ["video"])["video"], b"V" * 4096)
+        self.assertEqual(restored.clip_id_at(0), cid)
+        self.assertEqual(restored.clip_count(), 1)
+        metadata_path = restored._ipc_meta_path
+        restored.close()
+        del restored
+        snapshot.close()
+        del snapshot
+        gc.collect()
+        self.assertFalse(os.path.exists(metadata_path))
+
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
         snap = self.eng.snapshot()

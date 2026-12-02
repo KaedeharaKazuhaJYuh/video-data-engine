@@ -20,10 +20,13 @@ import errno
 import json
 import os
 import struct
+import sqlite3
+import tempfile
 import threading
 import time
 import weakref
 import zlib
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 from . import native as _native
@@ -150,33 +153,148 @@ def _read_tracks(record: dict, wanted: Iterable[str], segments: Dict[int, str],
     return out
 
 
+def _remove_snapshot_catalog(path: str) -> None:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        try:
+            os.remove(path + suffix)
+        except OSError:
+            pass
+
+
 class Snapshot:
-    """某个提交版本的只读视图，训练消费方持有它读取一致的数据。"""
+    """Immutable read view; spawn workers use a small file-backed descriptor."""
 
     def __init__(self, clips: Dict[str, dict], segments: Dict[int, str], version: int):
-        # Records are immutable after publication. The outer mapping is copied
-        # so future additions/deletions do not change this view.
-        self._clips = dict(clips)
+        # Records are immutable after publication. Copy the outer mapping so
+        # future additions/deletions do not change this view.
+        self._clips: Optional[Dict[str, dict]] = dict(clips)
         self._segments = dict(segments)
         self.version = version
+        self._ipc_meta_path: Optional[str] = None
+        self._ipc_meta_owner = False
+        self._ipc_meta_finalizer = None
+        self._ipc_conn = None
+        self._ipc_lock = threading.RLock()
+
+    def _ensure_ipc_catalog(self) -> str:
+        if self._ipc_meta_path is not None:
+            return self._ipc_meta_path
+        fd, path = tempfile.mkstemp(prefix="vdef-snapshot-", suffix=".sqlite")
+        os.close(fd)
+        try:
+            connection = sqlite3.connect(path)
+            try:
+                connection.execute(
+                    "CREATE TABLE clip_records (seq INTEGER PRIMARY KEY, clip_id TEXT UNIQUE, record TEXT NOT NULL)"
+                )
+                connection.executemany(
+                    "INSERT INTO clip_records(seq, clip_id, record) VALUES (?, ?, ?)",
+                    ((index, cid, _dumps(record))
+                     for index, (cid, record) in enumerate((self._clips or {}).items())),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+        except BaseException:
+            _remove_snapshot_catalog(path)
+            raise
+        self._ipc_meta_path = path
+        self._ipc_meta_owner = True
+        self._ipc_meta_finalizer = weakref.finalize(self, _remove_snapshot_catalog, path)
+        return path
+
+    def __getstate__(self) -> dict:
+        path = self._ensure_ipc_catalog()
+        # Do not pickle the large Python record map or an open SQLite handle.
+        return {
+            "_clips": None,
+            "_segments": self._segments,
+            "version": self.version,
+            "_ipc_meta_path": path,
+        }
+
+    def __setstate__(self, state: dict) -> None:
+        self._clips = None
+        self._segments = state["_segments"]
+        self.version = state["version"]
+        self._ipc_meta_path = state["_ipc_meta_path"]
+        self._ipc_meta_owner = False
+        self._ipc_meta_finalizer = None
+        self._ipc_conn = None
+        self._ipc_lock = threading.RLock()
+
+    def _connection(self):
+        if self._ipc_conn is None:
+            if self._ipc_meta_path is None:
+                raise VDEFError("snapshot metadata is unavailable")
+            uri = Path(self._ipc_meta_path).as_uri() + "?mode=ro"
+            self._ipc_conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        return self._ipc_conn
+
+    def _record(self, clip_id: str) -> dict:
+        if self._clips is not None:
+            rec = self._clips.get(clip_id)
+            if rec is None:
+                raise ClipNotFound(clip_id)
+            return rec
+        with self._ipc_lock:
+            row = self._connection().execute(
+                "SELECT record FROM clip_records WHERE clip_id = ?", (clip_id,)
+            ).fetchone()
+        if row is None:
+            raise ClipNotFound(clip_id)
+        return json.loads(row[0])
+
+    def clip_count(self) -> int:
+        if self._clips is not None:
+            return len(self._clips)
+        with self._ipc_lock:
+            return int(self._connection().execute("SELECT COUNT(*) FROM clip_records").fetchone()[0])
+
+    def clip_id_at(self, index: int) -> str:
+        if self._clips is not None:
+            try:
+                return next(iter(self._clips)) if index == 0 else list(self._clips)[index]
+            except IndexError:
+                raise IndexError(index) from None
+        with self._ipc_lock:
+            row = self._connection().execute(
+                "SELECT clip_id FROM clip_records WHERE seq = ?", (index,)
+            ).fetchone()
+        if row is None:
+            raise IndexError(index)
+        return row[0]
 
     def clip_ids(self) -> List[str]:
-        return list(self._clips)
+        if self._clips is not None:
+            return list(self._clips)
+        with self._ipc_lock:
+            return [row[0] for row in self._connection().execute(
+                "SELECT clip_id FROM clip_records ORDER BY seq"
+            )]
 
     def get_clip(self, clip_id: str, tracks: Optional[Iterable[str]] = None) -> Dict[str, bytes]:
-        rec = self._clips.get(clip_id)
-        if rec is None:
-            raise ClipNotFound(clip_id)
+        rec = self._record(clip_id)
         wanted = list(tracks) if tracks is not None else list(rec["tracks"])
         return _read_tracks(rec, wanted, self._segments)
 
     def attrs(self, clip_id: str) -> dict:
-        return copy.deepcopy(self._clips[clip_id]["attrs"])
+        return copy.deepcopy(self._record(clip_id)["attrs"])
 
     def find(self, tag: Optional[str] = None, video: Optional[str] = None,
              t0: Optional[float] = None, t1: Optional[float] = None) -> List[str]:
+        if self._clips is not None:
+            records = self._clips.items()
+        else:
+            with self._ipc_lock:
+                records = [
+                    (row[0], json.loads(row[1]))
+                    for row in self._connection().execute(
+                        "SELECT clip_id, record FROM clip_records ORDER BY seq"
+                    )
+                ]
         hits = []
-        for cid, rec in self._clips.items():
+        for cid, rec in records:
             if video is not None and rec["video"] != video:
                 continue
             if t0 is not None and rec["t1"] <= t0:
@@ -186,8 +304,16 @@ class Snapshot:
             if tag is not None and tag not in _tags_of(rec):
                 continue
             hits.append(cid)
-        hits.sort(key=lambda c: (self._clips[c]["video"], self._clips[c]["t0"], c))
+        hits.sort(key=lambda c: (self._record(c)["video"], self._record(c)["t0"], c))
         return hits
+
+    def close(self) -> None:
+        if self._ipc_conn is not None:
+            self._ipc_conn.close()
+            self._ipc_conn = None
+        if self._ipc_meta_owner and self._ipc_meta_finalizer is not None:
+            self._ipc_meta_finalizer()
+            self._ipc_meta_owner = False
 
 
 def _tags_of(rec: dict) -> List[str]:
