@@ -113,7 +113,8 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                 command = [
                     ffmpeg_path, "-v", "error", "-i", str(path),
                     "-map", "0:v:0", "-vf", video_filter, "-an",
-                    "-c:v", "mjpeg", "-q:v", "3", "-frames:v", str(len(intervals)),
+                    "-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p", "-strict", "unofficial",
+                    "-frames:v", str(len(intervals)),
                     "-f", "image2pipe", "pipe:1",
                 ]
                 if info["has_audio"]:
@@ -133,6 +134,10 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                         frame_paths.append(frame_path)
                     stderr = process.stderr.read() if process.stderr is not None else b""
                     returncode = process.wait(timeout=300)
+                    if process.stdout is not None:
+                        process.stdout.close()
+                    if process.stderr is not None:
+                        process.stderr.close()
                 except Exception:
                     process.kill()
                     process.wait()
