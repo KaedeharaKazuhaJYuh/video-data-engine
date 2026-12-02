@@ -126,7 +126,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             tar_index = {member.name: (member.offset_data, member.size)
                          for member in archive.getmembers() if member.isfile()}
 
-        operation_count = min(max(100, count), 5000)
+        operation_count = min(max(100, count), 1000)
         read_count = round(operation_count * read_percent / 100)
         update_count = operation_count - read_count
         operations = ["read"] * read_count + ["update"] * update_count
