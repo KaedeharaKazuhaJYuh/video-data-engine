@@ -33,12 +33,12 @@ def _iter_jpegs(stream, chunk_size: int = 64 * 1024):
             break
         buffer.extend(chunk)
         while True:
-            start = buffer.find(b"\\xff\\xd8")
+            start = buffer.find(b"\xff\xd8")
             if start < 0:
                 if len(buffer) > 1:
                     del buffer[:-1]
                 break
-            end = buffer.find(b"\\xff\\xd9", start + 2)
+            end = buffer.find(b"\xff\xd9", start + 2)
             if end < 0:
                 if start:
                     del buffer[:start]
