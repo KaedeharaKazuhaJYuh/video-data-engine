@@ -322,6 +322,50 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(outcomes["data"]["video"], b"V" * 4096)
         self.assertFalse(os.path.exists(old_path), "retired Segment was not removed after last reader")
 
+    def test_empty_compaction_does_not_reuse_pinned_segment_id(self):
+        import vde.engine as engine_module
+
+        cid = self._add()
+        old_sid = self.eng._clips[cid]["tracks"]["video"]["seg"]
+        old_path = self.eng._segments[old_sid]
+        entered = threading.Event()
+        release = threading.Event()
+        result = {}
+
+        original = engine_module._read_tracks
+
+        def delayed_read(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release reader")
+            return original(*args, **kwargs)
+
+        def reader():
+            try:
+                result["data"] = self.eng.get_clip(cid, ["video"])
+            except Exception as exc:
+                result["read_error"] = exc
+
+        with patch("vde.engine._read_tracks", side_effect=delayed_read):
+            thread = threading.Thread(target=reader)
+            thread.start()
+            self.assertTrue(entered.wait(2))
+            self.eng.delete_clip(cid)
+            self.eng.compact()  # Empty output used to reset the allocator to ID 1.
+            new_cid = self._add(video="new")
+            new_sid = self.eng._clips[new_cid]["tracks"]["video"]["seg"]
+            new_path = self.eng._segments[new_sid]
+            self.assertNotEqual(old_sid, new_sid)
+            release.set()
+            thread.join(5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn("read_error", result)
+        self.assertEqual(result["data"]["video"], b"V" * 4096)
+        self.assertFalse(os.path.exists(old_path))
+        self.assertTrue(os.path.exists(new_path))
+        self.assertEqual(self.eng.get_clip(new_cid, ["video"])["video"], b"V" * 4096)
+
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
         snap = self.eng.snapshot()

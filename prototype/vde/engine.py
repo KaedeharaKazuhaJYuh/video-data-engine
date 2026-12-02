@@ -930,7 +930,14 @@ class Engine:
                 self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
                 self._version -= 1
                 raise
-            self._next_seg = max(new_segments, default=0) + 1
+            # Segment IDs are process-lifetime monotonic. A Segment removed from the
+            # active Manifest may still be pinned by a reader; reusing its ID
+            # would let delayed reclamation unlink a newly created file with
+            # the same path.
+            self._next_seg = max(
+                self._next_seg,
+                max(new_segments, default=0) + 1,
+            )
             removed_segment = False
             for sid, path in old_segments.items():
                 if sid in new_segments:
