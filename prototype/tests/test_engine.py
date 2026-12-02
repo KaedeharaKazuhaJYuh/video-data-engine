@@ -91,7 +91,7 @@ class EngineTest(unittest.TestCase):
 
     def test_wal_recovery_rejects_missing_committed_record(self):
         cid = self._add()
-        self.eng.update_attrs(cid, {"label": "dog"})
+        self.eng.replace_track(cid, "video", b"new committed payload")
         wal = os.path.join(self.root, "wal.log")
         with open(wal, "rb+") as stream:
             first = stream.readline()
