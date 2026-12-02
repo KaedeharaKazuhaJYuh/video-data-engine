@@ -37,13 +37,15 @@ python -m vde.bench --root .bench-data --videos 16 --clips-per-video 16
 python -m bench.run_scheduler
 python -m bench.scale_eval --clips 1000 10000 --read-ratios 90 50 10 --snapshot-counts 1 2
 python -m bench.scale_eval --clips 100000 --read-ratios 90 50 10 --snapshot-counts 1 --out bench/scale_100k.json
+python -m bench.backends_eval --clips 1000 10000 100000 --out bench/backend_results.json
+python -m bench.ablation_eval --clips 1000 --updates 200 --snapshot-counts 0 1 10 --out bench/ablation_results.json
 ```
 
 The microbenchmark uses synthetic payloads and reports results for one host and run configuration. It is not evidence of production training throughput. The scheduler program is a discrete-event simulation, not a measurement of real GPU utilization.
 
-`bench/scale_eval.py` reports P50/P95/P99 for randomly interleaved reads and updates at each requested read ratio. Its Tar comparison uses an explicit member-offset index and direct reads from an uncompressed Tar shard; it is not the WebDataset package or streaming loader. SQLite and Tar comparisons are synthetic baselines, and there is no Lance adapter yet.
+`bench/scale_eval.py` reports P50/P95/P99 for randomly interleaved reads and updates at each requested read ratio. Its Tar comparison uses an explicit member-offset index and direct reads from an uncompressed Tar shard; it is not the WebDataset package or streaming loader. SQLite and indexed-Tar comparisons are synthetic baselines. `bench/backends_eval.py` adds a real LanceDB keyed-read/update path and a genuine WebDataset sequential streaming path. These access patterns are intentionally reported separately because WebDataset has no comparable keyed update interface.
 
-Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linux x86_64, Python 3.12.14) are recorded in [phase4_snapshot_results.json](prototype/bench/phase4_snapshot_results.json). Times are milliseconds; memory is the median Python `tracemalloc` allocation, not process RSS. Dataset construction used `sync=False` and is outside the timed interval.
+Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linux x86_64, Python 3.12.14) are recorded in [phase4_snapshot_results.json](prototype/bench/phase4_snapshot_results.json). Times are milliseconds; memory is the median Python `tracemalloc` allocation, not process RSS. Dataset construction used `sync=False` and is outside the timed interval. The mixed evaluator similarly prepares and checkpoints its fixture before the timed synchronous workload.
 
 | Clips | 1 snapshot P50 / P95 ms; bytes | 10 snapshots P50 / P95 ms; bytes |
 | ---: | ---: | ---: |
@@ -88,18 +90,18 @@ FFmpeg and FFprobe are needed for local video ingestion. The ingester samples a 
 python -m vde.media_cli ./videos ./dataset --clip-seconds 2
 ```
 
-The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. Install PyTorch separately to wrap it with `torch.utils.data.DataLoader`. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
+The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. It supports spawned multi-process read-only DataLoader workers; worker processes reopen no write handle, and a parent-held snapshot pins the read version. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
 
-The integration test uses a synthetic FFmpeg video and audio signal. No external video corpus, transcript/ASR model, GPU, or real training benchmark is bundled. Results from the synthetic media test validate ingestion and data loading only.
+The ingester launches one FFmpeg decode pipeline per source video, streams sampled JPEG frames into temporary files, and slices PCM audio per Clip. Short final intervals retain their exact timeline bounds and reuse the last available frame where necessary. The integration test uses synthetic FFmpeg video and audio. No external corpus or GPU runner is available in CI, so real-corpus GPU training throughput remains an environment-dependent experiment.
 
 ## Research roadmap
 
 1. **Correctness**. Stabilize VDEF-1, recovery and fault-injection coverage.
-2. **Comparative evaluation**. The SQLite scaling harness is now available for 1K, 10K and 100K synthetic Clips, latency percentiles, read/write mixes, snapshot counts, and compaction. Lance, WebDataset, and WAL/COW/MVCC ablations remain to be added.
+2. **Comparative evaluation**. The SQLite scaling harness is now available for 1K, 10K and 100K synthetic Clips, latency percentiles, read/write mixes, snapshot counts, and compaction. LanceDB and WebDataset evaluation adapters and explicit WAL checkpoint/COW-MVCC ablation harnesses are available in `prototype/bench/`.
 3. **Training workloads**. FFmpeg ingestion and a snapshot-backed PyTorch Dataset adapter are available. A licensed real-video corpus and PyTorch installation are still required to measure real loader wait and training throughput.
 4. **Scale-out**. Evaluate metadata memory, native hot paths, sharded indexes, object storage, tiering, and only then multi-writer consistency.
 
-Current validation includes phase-one correctness tests, a synthetic scale harness, 1K/10K/100K snapshot measurements, and passing FFmpeg plus CPU PyTorch DataLoader integration in GitHub Actions. The full mixed-workload matrix, WebDataset/Lance comparisons, ablations, and real-corpus/GPU training measurements remain to be run.
+Current validation includes phase-one correctness tests, the synthetic scale harness, snapshot measurements, and spawned CPU PyTorch DataLoader integration. CI now runs the 1K/10K/100K mixed workload, LanceDB/WebDataset comparison, and WAL/COW-MVCC ablations and archives their JSON results. Real-corpus/GPU training measurements still require a licensed dataset mounted in the runner with an available GPU.
 
 ## Phase 4 progress
 
