@@ -156,8 +156,9 @@ class EngineTest(unittest.TestCase):
         old_version = self.eng.stats()["version"]
         with patch.object(self.eng, "_write_manifest", side_effect=OSError("before replace")):
             with self.assertRaises(OSError):
-                self.eng.update_attrs(cid, {"label": "lost"})
+                self.eng.replace_track(cid, "video", b"lost")
         self.assertEqual(self.eng.stats()["version"], old_version)
+        self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
         with self.assertRaisesRegex(Exception, "reopen"):
             self.eng.update_attrs(cid, {"label": "blocked"})
 
@@ -167,15 +168,49 @@ class EngineTest(unittest.TestCase):
         old_version = self.eng.stats()["version"]
         with patch("vde.engine._fsync_directory", side_effect=OSError("injected dir fsync failure")):
             with self.assertRaises(engine_module.CommitUncertainError) as caught:
-                self.eng.update_attrs(cid, {"label": "committed"})
+                self.eng.replace_track(cid, "video", b"committed")
         self.assertEqual(caught.exception.version, old_version + 1)
         self.assertEqual(self.eng.stats()["version"], old_version + 1)
-        self.assertEqual(self.eng.attrs(cid)["label"], "committed")
+        self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"committed")
         with self.assertRaisesRegex(Exception, "reopen"):
             self.eng.update_attrs(cid, {"label": "blocked"})
         reopened = Engine.open(self.root)
         try:
-            self.assertEqual(reopened.attrs(cid)["label"], "committed")
+            self.assertEqual(reopened.get_clip(cid, ["video"])["video"], b"committed")
+            self.assertEqual(reopened.stats()["version"], old_version + 1)
+        finally:
+            reopened.close()
+
+    def test_wal_only_attribute_commit_recovers_before_checkpoint(self):
+        cid = self._add(label="before")
+        manifest_path = os.path.join(self.root, "MANIFEST")
+        with open(manifest_path, encoding="utf-8") as stream:
+            manifest_version = json.load(stream)["version"]
+        self.eng.update_attrs(cid, {"label": "after"})
+        self.assertEqual(self.eng.stats()["version"], manifest_version + 1)
+        with open(manifest_path, encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream)["version"], manifest_version)
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.attrs(cid)["label"], "after")
+            self.assertEqual(reopened.stats()["version"], manifest_version + 1)
+        finally:
+            reopened.close()
+
+    def test_wal_fsync_failure_has_uncertain_outcome_and_requires_reopen(self):
+        import vde.engine as engine_module
+        cid = self._add(label="before")
+        old_version = self.eng.stats()["version"]
+        with patch("vde.engine.os.fsync", side_effect=OSError("injected WAL fsync failure")):
+            with self.assertRaises(engine_module.CommitUncertainError) as caught:
+                self.eng.update_attrs(cid, {"label": "after"})
+        self.assertEqual(caught.exception.version, old_version + 1)
+        self.assertEqual(self.eng.attrs(cid)["label"], "before")
+        with self.assertRaisesRegex(Exception, "reopen"):
+            self.eng.update_attrs(cid, {"label": "blocked"})
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.attrs(cid)["label"], "after")
             self.assertEqual(reopened.stats()["version"], old_version + 1)
         finally:
             reopened.close()
@@ -185,7 +220,12 @@ class EngineTest(unittest.TestCase):
         wal = os.path.join(self.root, "wal.log")
         with open(wal, encoding="utf-8") as stream:
             envelope = json.loads(stream.readline())
-        self.assertEqual(envelope["format"], 1)
+        self.assertEqual(envelope["format"], 2)
+        envelope["format"] = 1
+        with open(wal, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+        reopened = Engine.open(self.root)
+        self.assertEqual(reopened.get_clip(cid)["video"], b"V" * 4096)
         envelope.pop("format")
         with open(wal, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(envelope, separators=(",", ":")) + "\n")
