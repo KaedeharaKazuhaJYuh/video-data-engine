@@ -872,56 +872,105 @@ class Engine:
             self._wal_lines = 0
 
     def compact(self) -> dict:
-        """重写存活 extent，回收被替换的旧数据（单线程、离线执行）。"""
+        """Rewrite live extents with batched writes and optimistic publication.
+
+        The copy runs without the engine lock. If a writer changes the dataset
+        while copying, the staged output is discarded and the caller can retry.
+        """
         with self._lock:
             self._require_writable()
             if self._snapshots:
                 raise VDEFError("release active snapshots before compaction")
+            base_version = self._version
+            source_clips = copy.deepcopy(self._clips)
+            source_segments = dict(self._segments)
             before = self.stats()
-            new_clips = copy.deepcopy(self._clips)
-            new_segments: Dict[int, str] = {}
-            new_sizes: Dict[int, int] = {}
-            cursor = {"id": self._next_seg, "size": 0}
+            extent_count = sum(len(rec["tracks"]) for rec in source_clips.values())
+            reserve_count = max(1, extent_count)
+            first_id = self._next_seg
+            # Reserve a disjoint ID range so appenders can proceed while the
+            # compaction copy runs outside the lock.
+            self._next_seg += reserve_count
 
-            def ensure(need: int) -> int:
+        new_clips = source_clips
+        new_segments: Dict[int, str] = {}
+        new_sizes: Dict[int, int] = {}
+        handles = {}
+        cursor = {"id": first_id, "size": 0}
+
+        def cleanup_staged() -> None:
+            for stream in list(handles.values()):
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+            for path in new_segments.values():
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+        def ensure(need: int) -> int:
+            sid = cursor["id"]
+            if sid not in new_segments:
+                path = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
+                new_segments[sid] = path
+                handles[sid] = open(path, "wb")
+                new_sizes[sid] = 0
+            if cursor["size"] + need > self.segment_size and cursor["size"] > 0:
+                cursor["id"] += 1
+                cursor["size"] = 0
                 sid = cursor["id"]
                 if sid not in new_segments:
-                    new_segments[sid] = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
-                    open(new_segments[sid], "wb").close()
+                    path = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
+                    new_segments[sid] = path
+                    handles[sid] = open(path, "wb")
                     new_sizes[sid] = 0
-                if cursor["size"] + need > self.segment_size and cursor["size"] > 0:
-                    cursor["id"] += 1
-                    cursor["size"] = 0
-                    sid = cursor["id"]
-                    if sid not in new_segments:
-                        new_segments[sid] = os.path.join(self.root, f"seg-{sid:06d}.vdchunk")
-                        open(new_segments[sid], "wb").close()
-                        new_sizes[sid] = 0
-                return sid
+            return sid
 
+        try:
             for rec in new_clips.values():
                 for name, raw in list(rec["tracks"].items()):
                     ext = Extent.from_dict(raw)
-                    payload = _read_extent(self._segments[ext.seg], ext)
+                    payload = _read_extent(source_segments[ext.seg], ext)
                     sid = ensure(CHUNK_HEADER_SIZE + len(payload))
-                    path = new_segments[sid]
-                    off = cursor["size"]
+                    offset = cursor["size"]
                     header = CHUNK_HEADER.pack(_crc(payload), len(payload), TRACK_IDS[name], 0, 0)
-                    with open(path, "ab") as f:
-                        f.write(header)
-                        f.write(payload)
-                        f.flush()
-                        if self.sync:
-                            os.fsync(f.fileno())
-                    cursor["size"] = off + CHUNK_HEADER_SIZE + len(payload)
+                    stream = handles[sid]
+                    stream.write(header)
+                    stream.write(payload)
+                    cursor["size"] = offset + CHUNK_HEADER_SIZE + len(payload)
                     new_sizes[sid] = cursor["size"]
-                    rec["tracks"][name] = Extent(sid, off + CHUNK_HEADER_SIZE,
-                                                 len(payload), _crc(payload)).to_dict()
+                    rec["tracks"][name] = Extent(
+                        sid, offset + CHUNK_HEADER_SIZE, len(payload), _crc(payload)
+                    ).to_dict()
 
-            # Make newly created Segment directory entries durable before the
-            # Manifest can publish references to those files.
+            # Flush/fsync once per output Segment rather than once per extent.
+            for stream in handles.values():
+                stream.flush()
+                if self.sync:
+                    os.fsync(stream.fileno())
+            for stream in handles.values():
+                stream.close()
+            handles.clear()
             if new_segments and self.sync:
                 _fsync_directory(self.root)
+        except BaseException:
+            cleanup_staged()
+            raise
+
+        with self._lock:
+            try:
+                self._require_writable()
+                if self._version != base_version:
+                    raise VDEFError("dataset changed during compaction; retry")
+                if self._snapshots:
+                    raise VDEFError("release active snapshots before compaction")
+            except BaseException:
+                cleanup_staged()
+                raise
+
+            before = self.stats()
             old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
             self._clips, self._segments, self._seg_sizes = new_clips, new_segments, new_sizes
             self._version += 1
@@ -933,15 +982,10 @@ class Engine:
             except OSError:
                 self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
                 self._version -= 1
+                cleanup_staged()
                 raise
-            # Segment IDs are process-lifetime monotonic. A Segment removed from the
-            # active Manifest may still be pinned by a reader; reusing its ID
-            # would let delayed reclamation unlink a newly created file with
-            # the same path.
-            self._next_seg = max(
-                self._next_seg,
-                max(new_segments, default=0) + 1,
-            )
+
+            self._next_seg = max(self._next_seg, max(new_segments, default=0) + 1)
             removed_segment = False
             for sid, path in old_segments.items():
                 if sid in new_segments:
@@ -957,8 +1001,11 @@ class Engine:
             if removed_segment and self.sync:
                 _fsync_directory(self.root)
             after = self.stats()
-            return {"before": before, "after": after,
-                    "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"]}
+            return {
+                "before": before,
+                "after": after,
+                "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"],
+            }
 
     def stats(self) -> dict:
         with self._lock:

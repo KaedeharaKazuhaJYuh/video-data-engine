@@ -398,6 +398,57 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(os.path.exists(new_path))
         self.assertEqual(self.eng.get_clip(new_cid, ["video"])["video"], b"V" * 4096)
 
+    def test_compaction_copy_allows_writes_and_aborts_stale_snapshot(self):
+        import vde.engine as engine_module
+
+        cid = self._add()
+        entered = threading.Event()
+        release = threading.Event()
+        writer_done = threading.Event()
+        outcomes = {}
+        original = engine_module._read_extent
+
+        def delayed_read(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release compaction")
+            return original(*args, **kwargs)
+
+        def compactor():
+            try:
+                outcomes["compact"] = self.eng.compact()
+            except Exception as exc:
+                outcomes["compact_error"] = exc
+
+        def writer():
+            try:
+                self.eng.update_attrs(cid, {"label": "during-compaction"})
+            except Exception as exc:
+                outcomes["write_error"] = exc
+            finally:
+                writer_done.set()
+
+        with patch("vde.engine._read_extent", side_effect=delayed_read):
+            compact_thread = threading.Thread(target=compactor)
+            compact_thread.start()
+            self.assertTrue(entered.wait(2))
+            write_thread = threading.Thread(target=writer)
+            write_thread.start()
+            try:
+                self.assertTrue(writer_done.wait(2), "writer blocked during compaction copy")
+            finally:
+                release.set()
+            compact_thread.join(5)
+            write_thread.join(5)
+
+        self.assertFalse(compact_thread.is_alive())
+        self.assertFalse(write_thread.is_alive())
+        self.assertNotIn("write_error", outcomes)
+        self.assertIsInstance(outcomes.get("compact_error"), Exception)
+        self.assertIn("changed during compaction", str(outcomes["compact_error"]))
+        self.assertEqual(self.eng.attrs(cid)["label"], "during-compaction")
+        self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
+
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
         snap = self.eng.snapshot()
