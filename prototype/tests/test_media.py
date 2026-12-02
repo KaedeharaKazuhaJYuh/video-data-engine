@@ -83,7 +83,7 @@ class MediaIntegrationTest(unittest.TestCase):
             dataset_root = root / "dataset"
             ingest_videos(str(source), str(dataset_root), clip_seconds=1)
             with VDEFDataset(str(dataset_root)) as dataset:
-                loader = DataLoader(dataset, batch_size=2, shuffle=False, num_workers=0)
+                loader = DataLoader(dataset, batch_size=2, shuffle=False, num_workers=2, multiprocessing_context="spawn")
                 batch = next(iter(loader))
                 self.assertEqual(len(batch["clip_id"]), 2)
                 self.assertTrue(all(item.startswith(b"\xff\xd8") for item in batch["video"]))
