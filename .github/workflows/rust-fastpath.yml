@@ -55,11 +55,15 @@ jobs:
         working-directory: prototype
       - run: set -o pipefail; python -m bench.native_read --iterations 1000 --out /tmp/native-read.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
+      - run: python -m pip freeze > /tmp/native-pip-freeze.txt
       - uses: actions/upload-artifact@v4
         with:
           name: native-reader-${{ github.run_id }}
-          path: /tmp/native-read.json
+          path: |
+            /tmp/native-read.json
+            /tmp/native-pip-freeze.txt
           if-no-files-found: error
+          retention-days: 90
 
   mixed-matrix:
     runs-on: ubuntu-latest
@@ -105,10 +109,13 @@ jobs:
       - run: python -m pip install -r prototype/requirements-bench.lock
       - run: python -m bench.backends_eval --clips 1000 10000 100000 --operations 200 --out bench/backend_results.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
+      - run: python -m pip freeze > /tmp/backend-pip-freeze.txt
       - uses: actions/upload-artifact@v4
         with:
           name: backend-comparison-${{ github.run_id }}
-          path: prototype/bench/backend_results.json
+          path: |
+            prototype/bench/backend_results.json
+            /tmp/backend-pip-freeze.txt
           if-no-files-found: error
           retention-days: 90
 
@@ -160,3 +167,10 @@ jobs:
         working-directory: prototype
       - run: python -m unittest discover -s tests -v
         working-directory: prototype
+      - run: python -m pip freeze > /tmp/torch-pip-freeze.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dataloader-environment-${{ github.run_id }}
+          path: /tmp/torch-pip-freeze.txt
+          if-no-files-found: error
+          retention-days: 90

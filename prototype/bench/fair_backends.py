@@ -103,13 +103,19 @@ def main():
         with tempfile.TemporaryDirectory(prefix="vdef-fair-concurrency-") as directory:
             engine,sqlite_path=seed_backends(Path(directory),clips,b"v"*args.payload_bytes)
             try:
-                for ratio in args.read_ratios:
+                for ratio_index, ratio in enumerate(args.read_ratios):
                     trace=make_trace(clips,args.operations,ratio,args.seed)
-                    vdef=run_backend("VDEF",engine,None,trace,args.readers,args.writers,args.payload_bytes)
-                    sqlite=run_backend("SQLite",None,sqlite_path,trace,args.readers,args.writers,args.payload_bytes)
+                    order=["VDEF","SQLite"] if ratio_index % 2 == 0 else ["SQLite","VDEF"]
+                    measured={}
+                    for backend in order:
+                        measured[backend]=(
+                            run_backend("VDEF",engine,None,trace,args.readers,args.writers,args.payload_bytes)
+                            if backend=="VDEF"
+                            else run_backend("SQLite",None,sqlite_path,trace,args.readers,args.writers,args.payload_bytes)
+                        )
                     results.append({"clips":clips,"read_ratio_percent":ratio,"readers":args.readers,
                                     "writers":args.writers,"payload_bytes":args.payload_bytes,"seed":args.seed,
-                                    "backend_order":["VDEF","SQLite"],"results":[vdef,sqlite]})
+                                    "backend_order":order,"results":[measured[name] for name in order]})
             finally: engine.close()
     output={"benchmark":"concurrent fair read/update comparison",
             "environment":{"python":platform.python_version(),"platform":platform.platform(),
