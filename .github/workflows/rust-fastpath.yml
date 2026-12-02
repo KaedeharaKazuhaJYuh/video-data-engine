@@ -127,7 +127,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m bench.fair_backends --clips 1000 --operations 600 --read-ratios 90 50 10 --readers 4 --writers 2 --out /tmp/fair-concurrency.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python -m bench.fair_backends --clips 1000 10000 100000 --operations 5000 --repeats 5 --read-ratios 90 50 10 --readers 4 --writers 2 --out /tmp/fair-concurrency.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
       - run: python -m pip freeze > /tmp/pip-freeze.txt
       - uses: actions/upload-artifact@v4

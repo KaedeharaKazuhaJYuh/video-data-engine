@@ -91,12 +91,13 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--clips",nargs="+",type=int,default=[1000])
     parser.add_argument("--operations",type=int,default=1000)
+    parser.add_argument("--repeats",type=int,default=5)
     parser.add_argument("--read-ratios",nargs="+",type=int,default=[90,50,10])
     parser.add_argument("--readers",type=int,default=4); parser.add_argument("--writers",type=int,default=2)
     parser.add_argument("--payload-bytes",type=int,default=1024); parser.add_argument("--seed",type=int,default=41)
     parser.add_argument("--out",default="bench/fair-concurrency-results.json")
     args=parser.parse_args()
-    if any(n<1 for n in args.clips) or args.operations<1 or any(r<0 or r>100 for r in args.read_ratios) or args.readers<1 or args.writers<1 or args.payload_bytes<1:
+    if any(n<1 for n in args.clips) or args.operations<1 or args.repeats<1 or any(r<0 or r>100 for r in args.read_ratios) or args.readers<1 or args.writers<1 or args.payload_bytes<1:
         parser.error("invalid benchmark size, ratio, or worker count")
     results=[]
     for clips in args.clips:
@@ -104,22 +105,25 @@ def main():
             engine,sqlite_path=seed_backends(Path(directory),clips,b"v"*args.payload_bytes)
             try:
                 for ratio_index, ratio in enumerate(args.read_ratios):
-                    trace=make_trace(clips,args.operations,ratio,args.seed)
-                    order=["VDEF","SQLite"] if ratio_index % 2 == 0 else ["SQLite","VDEF"]
-                    measured={}
-                    for backend in order:
-                        measured[backend]=(
-                            run_backend("VDEF",engine,None,trace,args.readers,args.writers,args.payload_bytes)
-                            if backend=="VDEF"
-                            else run_backend("SQLite",None,sqlite_path,trace,args.readers,args.writers,args.payload_bytes)
-                        )
-                    results.append({"clips":clips,"read_ratio_percent":ratio,"readers":args.readers,
-                                    "writers":args.writers,"payload_bytes":args.payload_bytes,"seed":args.seed,
-                                    "backend_order":order,"results":[measured[name] for name in order]})
+                    for repetition in range(args.repeats):
+                        seed = args.seed + repetition
+                        trace = make_trace(clips, args.operations, ratio, seed)
+                        order = ["VDEF", "SQLite"] if (ratio_index + repetition) % 2 == 0 else ["SQLite", "VDEF"]
+                        measured = {}
+                        for backend in order:
+                            measured[backend] = (
+                                run_backend("VDEF", engine, None, trace, args.readers, args.writers, args.payload_bytes)
+                                if backend == "VDEF"
+                                else run_backend("SQLite", None, sqlite_path, trace, args.readers, args.writers, args.payload_bytes)
+                            )
+                        results.append({"clips": clips, "read_ratio_percent": ratio, "repetition": repetition,
+                                        "readers": args.readers, "writers": args.writers,
+                                        "payload_bytes": args.payload_bytes, "seed": seed,
+                                        "backend_order": order, "results": [measured[name] for name in order]})
             finally: engine.close()
     output={"benchmark":"concurrent fair read/update comparison",
             "environment":{"python":platform.python_version(),"platform":platform.platform(),
-                           "cpu_count":os.cpu_count(),"fsync":True},"results":results}
+                           "cpu_count":os.cpu_count(),"fsync":True,"repeats":args.repeats},"results":results}
     target=Path(args.out); target.parent.mkdir(parents=True,exist_ok=True)
     target.write_text(json.dumps(output,indent=2),encoding="utf-8")
     print(json.dumps(output,indent=2))
