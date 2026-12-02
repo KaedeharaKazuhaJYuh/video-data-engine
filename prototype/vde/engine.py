@@ -87,7 +87,7 @@ def _fsync_directory(path: str) -> None:
         os.close(fd)
 
 
-def _atomic_replace(src: str, dst: str, retries: int = 20) -> None:
+def _atomic_replace(src: str, dst: str, retries: int = 20, sync: bool = True) -> None:
     """Atomically replace a file and persist its parent directory entry."""
     last = None
     for attempt in range(retries):
@@ -99,7 +99,8 @@ def _atomic_replace(src: str, dst: str, retries: int = 20) -> None:
             time.sleep(0.005 * (attempt + 1))
     else:
         raise last  # type: ignore[misc]
-    _fsync_directory(os.path.dirname(dst))
+    if sync:
+        _fsync_directory(os.path.dirname(dst))
 
 
 def _dumps(obj) -> str:
@@ -270,8 +271,10 @@ class Engine:
         self._write_manifest(0, catalog="catalog.000000.json")
         with open(self._wal_path, "wb") as wal:
             wal.flush()
-            os.fsync(wal.fileno())
-        _fsync_directory(self.root)
+            if self.sync:
+                os.fsync(wal.fileno())
+        if self.sync:
+            _fsync_directory(self.root)
 
     def _load(self) -> None:
         with open(os.path.join(self.root, MANIFEST), "r", encoding="utf-8") as f:
@@ -580,7 +583,8 @@ class Engine:
             segment.flush()
             if self.sync:
                 os.fsync(segment.fileno())
-        _fsync_directory(self.root)
+        if self.sync:
+            _fsync_directory(self.root)
         self._segments[seg_id] = path
         self._seg_sizes[seg_id] = 0
         return seg_id
@@ -597,7 +601,8 @@ class Engine:
             with open(self._wal_path, "a", encoding="utf-8") as f:
                 f.write(line)
                 f.flush()
-                os.fsync(f.fileno())
+                if self.sync:
+                    os.fsync(f.fileno())
             self._write_manifest(new_version)
         except CommitUncertainError:
             self._version = new_version
@@ -638,10 +643,11 @@ class Engine:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(_dumps(man))
             f.flush()
-            os.fsync(f.fileno())
+            if self.sync:
+                os.fsync(f.fileno())
         destination = os.path.join(self.root, MANIFEST)
         try:
-            _atomic_replace(tmp, destination)
+            _atomic_replace(tmp, destination, sync=self.sync)
         except OSError as exc:
             try:
                 with open(destination, "r", encoding="utf-8") as f:
@@ -661,8 +667,9 @@ class Engine:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(_dumps({"version": version, "clips": self._clips}))
             f.flush()
-            os.fsync(f.fileno())
-        _atomic_replace(tmp, os.path.join(self.root, name))
+            if self.sync:
+                os.fsync(f.fileno())
+        _atomic_replace(tmp, os.path.join(self.root, name), sync=self.sync)
 
     def _validate_record(self, cid: str, rec: dict) -> None:
         try:
@@ -764,7 +771,8 @@ class Engine:
                 if retired is not None:
                     try:
                         os.remove(retired)
-                        _fsync_directory(self.root)
+                        if self.sync:
+                            _fsync_directory(self.root)
                     except OSError:
                         # A leftover unreferenced Segment is safe for later cleanup.
                         pass
@@ -840,8 +848,10 @@ class Engine:
             try:
                 with open(self._wal_path, "wb") as wal:
                     wal.flush()
-                    os.fsync(wal.fileno())
-                _fsync_directory(self.root)
+                    if self.sync:
+                        os.fsync(wal.fileno())
+                if self.sync:
+                    _fsync_directory(self.root)
             except OSError:
                 return  # Entries at or below the catalog version are already covered.
             self._wal_lines = 0
@@ -886,7 +896,8 @@ class Engine:
                         f.write(header)
                         f.write(payload)
                         f.flush()
-                        os.fsync(f.fileno())
+                        if self.sync:
+                            os.fsync(f.fileno())
                     cursor["size"] = off + CHUNK_HEADER_SIZE + len(payload)
                     new_sizes[sid] = cursor["size"]
                     rec["tracks"][name] = Extent(sid, off + CHUNK_HEADER_SIZE,
@@ -894,7 +905,7 @@ class Engine:
 
             # Make newly created Segment directory entries durable before the
             # Manifest can publish references to those files.
-            if new_segments:
+            if new_segments and self.sync:
                 _fsync_directory(self.root)
             old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
             self._clips, self._segments, self._seg_sizes = new_clips, new_segments, new_sizes
@@ -921,7 +932,7 @@ class Engine:
                     removed_segment = True
                 except OSError:
                     pass
-            if removed_segment:
+            if removed_segment and self.sync:
                 _fsync_directory(self.root)
             after = self.stats()
             return {"before": before, "after": after,
