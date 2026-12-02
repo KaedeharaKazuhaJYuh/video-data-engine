@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
-      - run: python -m pip install maturin
+      - run: python -m pip install -r prototype/requirements-native.lock
       - run: maturin build --release --manifest-path prototype/native/Cargo.toml --out prototype/native/wheels
       - run: python -m pip install prototype/native/wheels/*.whl
       - run: python -m pip show -f vde-native && python -c "from vde import native; print('extension available:', native.AVAILABLE); assert native.AVAILABLE"
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install lancedb webdataset
+      - run: python -m pip install -r prototype/requirements-bench.lock
       - run: python -m bench.backends_eval --clips 1000 10000 100000 --operations 200 --out bench/backend_results.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
       - uses: actions/upload-artifact@v4
@@ -111,6 +111,25 @@ jobs:
           path: prototype/bench/backend_results.json
           if-no-files-found: error
           retention-days: 90
+
+  fair-concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m bench.fair_backends --clips 1000 --operations 600 --read-ratios 90 50 10 --readers 4 --writers 2 --out /tmp/fair-concurrency.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - run: python -m pip freeze > /tmp/pip-freeze.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fair-concurrency-${{ github.run_id }}
+          path: |
+            /tmp/fair-concurrency.json
+            /tmp/pip-freeze.txt
+          if-no-files-found: error
 
   ablations:
     runs-on: ubuntu-latest
@@ -136,7 +155,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r prototype/requirements-torch.lock
       - run: python -m compileall -q vde tests
         working-directory: prototype
       - run: python -m unittest discover -s tests -v
