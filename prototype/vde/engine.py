@@ -39,7 +39,7 @@ DEFAULT_SEGMENT_SIZE = 64 * 1024 * 1024  # 64 MiB
 MAX_CHUNK_SIZE = 64 * 1024 * 1024
 MAX_ATTR_DEPTH = 32
 CHECKPOINT_EVERY = 2048  # 超过该条数的 WAL 自动 checkpoint
-WAL_ENVELOPE_VERSION = 1
+WAL_ENVELOPE_VERSION = 2
 
 
 class VDEFError(Exception):
@@ -55,7 +55,7 @@ class ClipNotFound(VDEFError):
 
 
 class CommitUncertainError(VDEFError):
-    """Manifest 已替换，但目录同步失败；重开后按版本查询再决定是否重试。"""
+    """WAL/Manifest durable publication failed; reopen and inspect before retrying."""
 
     def __init__(self, version: int):
         self.version = version
@@ -351,15 +351,16 @@ class Engine:
                 entry = json.loads(line.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 break
+            envelope_version = 0
             if isinstance(entry, dict) and "record" in entry:
                 op = entry.get("record")
                 op_version = op.get("v") if isinstance(op, dict) else None
                 checksum = entry.get("crc32")
-                envelope_version = entry.get("format", WAL_ENVELOPE_VERSION)
+                envelope_version = entry.get("format", 1)
                 valid_envelope = (
                     set(entry) <= {"format", "record", "crc32"}
                     and type(envelope_version) is int
-                    and envelope_version == WAL_ENVELOPE_VERSION
+                    and envelope_version in (1, WAL_ENVELOPE_VERSION)
                     and type(checksum) is int
                     and isinstance(op, dict)
                 )
@@ -378,7 +379,14 @@ class Engine:
             if type(version) is not int or version <= 0:
                 break
             if version > self._version:
-                break
+                if envelope_version == WAL_ENVELOPE_VERSION and op.get("op") == "set_attrs":
+                    if version != self._version + 1:
+                        raise VDEFError(f"WAL version gap: expected {self._version + 1}, got {version}")
+                    # V2 set_attrs is committed by its complete checksummed WAL
+                    # record; the Manifest may remain at the previous version.
+                    self._version = version
+                else:
+                    break
             if version <= self._catalog_version:
                 continue
             if version != expected:
@@ -511,7 +519,7 @@ class Engine:
             record = self._clips[clip_id]
             old_tags = set(_tags_of(record))
             t = time.perf_counter()
-            self._commit({"op": "set_attrs", "id": clip_id, "attrs": attrs})
+            self._commit({"op": "set_attrs", "id": clip_id, "attrs": attrs}, wal_only=True)
             dt = (time.perf_counter() - t) * 1000.0
             new_tags = set(_tags_of(self._clips[clip_id]))
             self._remove_tags(clip_id, old_tags - new_tags)
@@ -590,7 +598,7 @@ class Engine:
         return seg_id
 
     # ---------------------------------------------------------------- commit
-    def _commit(self, op: dict) -> None:
+    def _commit(self, op: dict, wal_only: bool = False) -> None:
         self._require_writable()
         new_version = self._version + 1
         op = dict(op)
@@ -603,7 +611,8 @@ class Engine:
                 f.flush()
                 if self.sync:
                     os.fsync(f.fileno())
-            self._write_manifest(new_version)
+            if not wal_only:
+                self._write_manifest(new_version)
         except CommitUncertainError:
             self._version = new_version
             self._wal_lines += 1
@@ -611,8 +620,10 @@ class Engine:
             self._rebuild_indexes()
             self._write_failed = True
             raise
-        except OSError:
+        except OSError as exc:
             self._write_failed = True
+            if wal_only:
+                raise CommitUncertainError(new_version) from exc
             raise
         self._version = new_version
         self._wal_lines += 1
