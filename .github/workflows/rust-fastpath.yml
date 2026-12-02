@@ -15,8 +15,25 @@ on:
       - "README.md"
       - "docs/02-技术方案.md"
       - "docs/03-评测方案.md"
+  workflow_dispatch:
 
 jobs:
+  core-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m compileall -q vde bench tests
+        working-directory: prototype
+      - run: python -m unittest discover -s tests -v
+        working-directory: prototype
+
   rust-fastpath:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +55,28 @@ jobs:
         working-directory: prototype
       - run: set -o pipefail; python -m bench.native_read --iterations 1000 --out /tmp/native-read.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-reader-${{ github.run_id }}
+          path: /tmp/native-read.json
+          if-no-files-found: error
+
+  mixed-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m bench.scale_eval --clips 1000 10000 100000 --read-ratios 90 50 10 --snapshot-counts 1 --out bench/scale_mixed_results.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mixed-matrix-${{ github.run_id }}
+          path: prototype/bench/scale_mixed_results.json
+          if-no-files-found: error
+          retention-days: 90
 
   snapshot-scaling:
     runs-on: ubuntu-latest
@@ -48,6 +87,12 @@ jobs:
           python-version: "3.12"
       - run: python -m bench.scale_eval --snapshot-only --clips 1000 10000 100000 --snapshot-counts 1 10 --repeats 5 --out /tmp/snapshot-scale.json | tee -a "$GITHUB_STEP_SUMMARY"
         working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-scaling-${{ github.run_id }}
+          path: /tmp/snapshot-scale.json
+          if-no-files-found: error
+          retention-days: 90
 
   torch-dataloader:
     runs-on: ubuntu-latest
