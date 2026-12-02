@@ -30,6 +30,7 @@ class MediaIntegrationTest(unittest.TestCase):
             ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             result = ingest_videos(str(source), str(dataset_root), clip_seconds=1)
             self.assertEqual(result["clips_added"], 3)
+            self.assertEqual(result["decode_processes"], 1)
             with VDEFDataset(str(dataset_root)) as dataset:
                 item = dataset[0]
                 self.assertTrue(item["video"].startswith(b"\xff\xd8"))
