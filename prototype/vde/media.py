@@ -115,7 +115,7 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                 if duration <= clip_seconds:
                     # Extremely short sources may not reach the nominal fps
                     # filter timestamp. Select their first real frame instead.
-                    video_filter = r"select=eq(n\\,0)"
+                    video_filter = r"select=eq(n\,0)"
                 else:
                     video_sample_start = clip_seconds / 2
                     video_filter = f"fps=1/{clip_seconds:.12g}:start_time={video_sample_start:.12g}"
