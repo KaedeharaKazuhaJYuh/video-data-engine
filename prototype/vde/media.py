@@ -110,7 +110,7 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                 temp_root = Path(temp)
                 audio_path = temp_root / "audio.pcm"
                 video_sample_start = min(clip_seconds / 2, info["last_video_frame"])
-            video_filter = f"fps=1/{clip_seconds:.12g}:start_time={video_sample_start:.12g}"
+                video_filter = f"fps=1/{clip_seconds:.12g}:start_time={video_sample_start:.12g}"
                 command = [
                     ffmpeg_path, "-v", "error", "-i", str(path),
                     "-map", "0:v:0", "-vf", video_filter, "-an",
