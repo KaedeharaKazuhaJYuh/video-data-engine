@@ -190,19 +190,13 @@ class EngineTest(unittest.TestCase):
         with open(wal, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(envelope, separators=(",", ":")) + "\\n")
         reopened = Engine.open(self.root)
-        try:
-            self.assertEqual(reopened.get_clip(cid)["video"], b"V" * 4096)
-        finally:
-            reopened.close()
+        self.assertEqual(reopened.get_clip(cid)["video"], b"V" * 4096)
         with open(wal, encoding="utf-8") as stream:
             envelope = json.loads(stream.readline())
         with open(wal, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(envelope["record"], separators=(",", ":")) + "\\n")
         reopened = Engine.open(self.root)
-        try:
-            self.assertEqual(reopened.attrs(cid)["label"], "cat")
-        finally:
-            reopened.close()
+        self.assertEqual(reopened.attrs(cid)["label"], "cat")
 
     def test_wal_rejects_committed_operation_with_unknown_fields(self):
         self._add()
