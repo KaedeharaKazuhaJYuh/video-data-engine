@@ -384,7 +384,7 @@ class Engine:
                 self._apply(op)
             except Exception as exc:
                 raise VDEFError(f"invalid committed WAL operation at version {version}") from exc
-            keep.append(line + b"\\n")
+            keep.append(line + b"\n")
             expected += 1
         if expected != self._version + 1:
             raise VDEFError(f"WAL missing committed version {expected}")
@@ -592,7 +592,7 @@ class Engine:
         op = dict(op)
         op["v"] = new_version
         body = _dumps(op).encode("utf-8")
-        line = _dumps({"format": WAL_ENVELOPE_VERSION, "record": op, "crc32": _crc(body)}) + "\\n"
+        line = _dumps({"format": WAL_ENVELOPE_VERSION, "record": op, "crc32": _crc(body)}) + "\n"
         try:
             with open(self._wal_path, "a", encoding="utf-8") as f:
                 f.write(line)
