@@ -578,7 +578,11 @@ class Engine:
 
     def _current_segment(self, need: int = 0) -> int:
         seg_id = self._next_seg - 1
-        if seg_id < 1 or self._seg_sizes.get(seg_id, 0) + need > self.segment_size:
+        if (
+            seg_id < 1
+            or seg_id not in self._segments
+            or self._seg_sizes.get(seg_id, 0) + need > self.segment_size
+        ):
             seg_id = self._new_segment()
         return seg_id
 
