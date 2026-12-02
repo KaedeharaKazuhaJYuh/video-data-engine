@@ -72,14 +72,15 @@ python -m bench.native_read --iterations 1000
 
 It batches Tracks stored in the same Segment, validates VDEF-1 headers and CRC-32, and releases the Python GIL during reads. Without the extension, the existing Python path is used. Run the benchmark on the target host before drawing conclusions; no speedup is claimed without measurements.
 
-The GitHub Actions run on commit `328e7a6` measured 1,000 warm-cache calls over one Clip with four Tracks (335,872 payload bytes), on one Linux runner:
+A five-repeat GitHub Actions sweep measured equal total payload size (335,872 bytes), 1,000 calls per repeat, warm cache, and 1/2/4 Tracks on one Linux runner:
 
-| Reader | P50 ms | P95 ms | P99 ms | Mean ms |
-| --- | ---: | ---: | ---: | ---: |
-| Rust batch reader | 0.120891 | 0.166319 | 0.191959 | 0.127775 |
-| Python fallback | 0.090187 | 0.102376 | 0.107088 | 0.092036 |
+| Tracks | Rust P50 ms | Python P50 ms | Python/Rust ratio |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.060840 | 0.060671 | 1.00 |
+| 2 | 0.024376 | 0.070404 | 2.89 |
+| 4 | 0.028187 | 0.089604 | 3.18 |
 
-For this workload, Rust P50 latency was about 34% higher (Python/Rust P50 ratio 0.746). This is one synthetic host run, not a general performance conclusion. The benchmark and CI now fail if the extension is unavailable, so a green result includes an actual native comparison.
+The 1-Track path does not invoke the native batch reader. For same-Segment multi-Track reads, the repeated run shows a Rust win on this synthetic runner; it suggests the native batch path amortizes Python per-Track read overhead. Treat this as a workload-specific result, not a general throughput claim. Rust remains optional, with the Python fallback available. Keep the native path for batched reads; consider C++ or Go only if future end-to-end training measurements identify a different hot path. The expanded per-repeat results are archived as a GitHub Actions artifact.
 
 
 
