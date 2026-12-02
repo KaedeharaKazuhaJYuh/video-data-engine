@@ -13,6 +13,7 @@ import shutil
 import threading
 import unittest
 import uuid
+import zlib
 
 from vde.engine import ClipNotFound, CorruptChunkError, Engine
 
@@ -153,12 +154,69 @@ class EngineTest(unittest.TestCase):
     def test_manifest_failure_does_not_advance_memory_state(self):
         cid = self._add()
         old_version = self.eng.stats()["version"]
-        with patch.object(self.eng, "_write_manifest", side_effect=OSError("injected")):
+        with patch.object(self.eng, "_write_manifest", side_effect=OSError("before replace")):
             with self.assertRaises(OSError):
                 self.eng.update_attrs(cid, {"label": "lost"})
         self.assertEqual(self.eng.stats()["version"], old_version)
         with self.assertRaisesRegex(Exception, "reopen"):
             self.eng.update_attrs(cid, {"label": "blocked"})
+
+    def test_manifest_rename_then_directory_fsync_failure_is_uncertain(self):
+        import vde.engine as engine_module
+        cid = self._add()
+        old_version = self.eng.stats()["version"]
+        with patch("vde.engine._fsync_directory", side_effect=OSError("injected dir fsync failure")):
+            with self.assertRaises(engine_module.CommitUncertainError) as caught:
+                self.eng.update_attrs(cid, {"label": "committed"})
+        self.assertEqual(caught.exception.version, old_version + 1)
+        self.assertEqual(self.eng.stats()["version"], old_version + 1)
+        self.assertEqual(self.eng.attrs(cid)["label"], "committed")
+        with self.assertRaisesRegex(Exception, "reopen"):
+            self.eng.update_attrs(cid, {"label": "blocked"})
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.attrs(cid)["label"], "committed")
+            self.assertEqual(reopened.stats()["version"], old_version + 1)
+        finally:
+            reopened.close()
+
+    def test_wal_envelope_and_legacy_formats_replay(self):
+        cid = self._add()
+        wal = os.path.join(self.root, "wal.log")
+        with open(wal, encoding="utf-8") as stream:
+            envelope = json.loads(stream.readline())
+        self.assertEqual(envelope["format"], 1)
+        envelope.pop("format")
+        with open(wal, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(envelope, separators=(",", ":")) + "\\n")
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.get_clip(cid)["video"], b"V" * 4096)
+        finally:
+            reopened.close()
+        with open(wal, encoding="utf-8") as stream:
+            envelope = json.loads(stream.readline())
+        with open(wal, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(envelope["record"], separators=(",", ":")) + "\\n")
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.attrs(cid)["label"], "cat")
+        finally:
+            reopened.close()
+
+    def test_wal_rejects_committed_operation_with_unknown_fields(self):
+        self._add()
+        wal = os.path.join(self.root, "wal.log")
+        with open(wal, encoding="utf-8") as stream:
+            envelope = json.loads(stream.readline())
+        op = envelope["record"]
+        op["surprise"] = True
+        body = json.dumps(op, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        envelope["crc32"] = zlib.crc32(body) & 0xFFFFFFFF
+        with open(wal, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\\n")
+        with self.assertRaisesRegex(Exception, "invalid committed WAL operation"):
+            Engine.open(self.root)
 
     def test_native_batch_reader_matches_python_and_checks_crc(self):
         from vde import native
@@ -178,12 +236,13 @@ class EngineTest(unittest.TestCase):
             self.eng.get_clip(cid)
 
 
-    def test_read_and_compaction_are_serialized(self):
+    def test_reader_pin_allows_compaction_and_defers_segment_unlink(self):
         import vde.engine as engine_module
         cid = self._add()
+        old_seg_id = self.eng._clips[cid]["tracks"]["video"]["seg"]
+        old_path = self.eng._segments[old_seg_id]
         read_entered = threading.Event()
         release_read = threading.Event()
-        compact_entered = threading.Event()
         compact_done = threading.Event()
         outcomes = {}
         original = engine_module._read_tracks
@@ -201,7 +260,6 @@ class EngineTest(unittest.TestCase):
                 outcomes["read_error"] = exc
 
         def compactor():
-            compact_entered.set()
             try:
                 outcomes["compact"] = self.eng.compact()
             except Exception as exc:
@@ -213,11 +271,12 @@ class EngineTest(unittest.TestCase):
             read_thread = threading.Thread(target=reader)
             read_thread.start()
             self.assertTrue(read_entered.wait(2))
+            self.assertEqual(self.eng._reader_pins.get(old_seg_id), 1)
             compact_thread = threading.Thread(target=compactor)
             compact_thread.start()
-            self.assertTrue(compact_entered.wait(2))
             try:
-                self.assertFalse(compact_done.wait(0.1))
+                self.assertTrue(compact_done.wait(3), "compaction blocked behind an active read")
+                self.assertTrue(os.path.exists(old_path), "pinned Segment was removed too early")
             finally:
                 release_read.set()
             read_thread.join(5)
@@ -227,6 +286,7 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("read_error", outcomes)
         self.assertNotIn("compact_error", outcomes)
         self.assertEqual(outcomes["data"]["video"], b"V" * 4096)
+        self.assertFalse(os.path.exists(old_path), "retired Segment was not removed after last reader")
 
     def test_snapshot_records_are_shared_until_a_clip_changes(self):
         cid = self._add(label="cat")
