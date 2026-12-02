@@ -1016,6 +1016,9 @@ class Engine:
                 raise VDEFError("release active snapshots before compaction")
             base_version = self._version
             source_clips = copy.deepcopy(self._clips)
+            base_tracks_by_clip = {
+                cid: copy.deepcopy(rec["tracks"]) for cid, rec in source_clips.items()
+            }
             source_segments = dict(self._segments)
             pinned_source_ids = set(source_segments)
             for sid in pinned_source_ids:
@@ -1125,7 +1128,7 @@ class Engine:
                     merged = copy.deepcopy(copied)
                     merged.update({k: copy.deepcopy(v) for k, v in current.items() if k != "tracks"})
                     merged_tracks = {}
-                    base_tracks = base["tracks"]
+                    base_tracks = base_tracks_by_clip[cid]
                     for name, copied_raw in copied["tracks"].items():
                         current_raw = current["tracks"].get(name)
                         if current_raw is None:
