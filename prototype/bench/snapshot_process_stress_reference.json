@@ -1,0 +1,87 @@
+{
+  "source_commit": "03f682787857d8dd5916a10c6aa09a62a4e16f84",
+  "workflow_run": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46934413402",
+  "snapshot_process": {
+    "mode": "spawn snapshot process cost",
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "results": [
+      {
+        "clips": 1000,
+        "workers": 1,
+        "reads_per_worker": 500,
+        "snapshot_pickle_bytes": 224,
+        "wall_seconds": 0.0719,
+        "aggregate_reads_per_second": 6949.69,
+        "worker_max_rss_kib": [
+          23008
+        ]
+      },
+      {
+        "clips": 1000,
+        "workers": 4,
+        "reads_per_worker": 500,
+        "snapshot_pickle_bytes": 224,
+        "wall_seconds": 0.1461,
+        "aggregate_reads_per_second": 13686.2,
+        "worker_max_rss_kib": [
+          23008,
+          23008,
+          23008,
+          23008
+        ]
+      },
+      {
+        "clips": 10000,
+        "workers": 1,
+        "reads_per_worker": 500,
+        "snapshot_pickle_bytes": 224,
+        "wall_seconds": 0.0684,
+        "aggregate_reads_per_second": 7308.02,
+        "worker_max_rss_kib": [
+          32480
+        ]
+      },
+      {
+        "clips": 10000,
+        "workers": 4,
+        "reads_per_worker": 500,
+        "snapshot_pickle_bytes": 224,
+        "wall_seconds": 0.1018,
+        "aggregate_reads_per_second": 19641.41,
+        "worker_max_rss_kib": [
+          32480,
+          32480,
+          32480,
+          32480
+        ]
+      }
+    ]
+  },
+  "stress": {
+    "seconds": 15.036818202000177,
+    "reads": 153851,
+    "writes": 15465,
+    "compactions": 20,
+    "errors": [],
+    "stats": {
+      "version": 16485,
+      "clips": 1000,
+      "videos": 1,
+      "live_bytes": 1036000,
+      "allocated_bytes": 1036000,
+      "dead_bytes": 0,
+      "wal_bytes": 0,
+      "segments": 1,
+      "tag_keys": 1000,
+      "appends": 0,
+      "updates": 15465,
+      "bytes_written": 0,
+      "lock_wait_ms": 950.467,
+      "lock_acquisitions": 338773,
+      "checkpoint_runs": 20,
+      "checkpoint_ms_total": 133.651,
+      "checkpoint_due": false
+    }
+  }
+}

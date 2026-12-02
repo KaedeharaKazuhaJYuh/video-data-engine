@@ -129,6 +129,8 @@ The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapsho
 
 Linux CI runs independent spawn-worker memory/read measurements and a sustained reader/writer/Compaction stress workload. These synthetic results diagnose metadata and lock costs; real-corpus GPU throughput remains a separate experiment.
 
+The post-lock-change CI reference archives a 224-byte spawned Snapshot descriptor at both 1K and 10K Clips. A 15-second stress run completed 153,851 reads, 15,465 updates, and 20 bounded Compactions without errors. Aggregate global-lock wait fell from 56.9 seconds in the preceding run to 0.95 seconds, while the lower write count exposes a remaining writer-fairness tradeoff. See [snapshot_process_stress_reference.json](prototype/bench/snapshot_process_stress_reference.json) and [fair_concurrency_post_lock_reference.json](prototype/bench/fair_concurrency_post_lock_reference.json). These are CI diagnostics, not production SLOs.
+
 ## Repository map
 
 - `prototype/vde/` — storage engine, command-line interface, microbenchmark, scheduler simulation
