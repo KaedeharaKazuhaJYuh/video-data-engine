@@ -122,3 +122,18 @@ The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapsho
 - `docs/02-技术方案.md`, `docs/03-评测方案.md` — technical and evaluation designs
 
 MIT licensed. See [LICENSE](LICENSE).
+
+
+## WAL v2 mixed-workload result
+
+The new WAL v2 path commits metadata-only `set_attrs` operations with a checksummed, synchronously flushed WAL record. It no longer replaces and syncs the Manifest for each attribute update. Add/delete/Track changes still publish a Manifest; checkpoints fold the WAL into the Catalog and Manifest.
+
+On the Linux CI runner, the 90% read / 10% update workload showed lower attribute-update P50 after WAL v2:
+
+| Clips | Before, VDEF P50 | WAL v2, VDEF P50 | SQLite P50 |
+| ---: | ---: | ---: | ---: |
+| 1K | 1.1916 ms | 0.3221 ms | 0.0195 ms |
+| 10K | 0.9391 ms | 0.2933 ms | 0.0265 ms |
+| 100K | 0.9241 ms | 0.2896 ms | 0.0320 ms |
+
+These are successive GitHub-hosted runs, so the roughly 3.2–3.7× VDEF improvement is indicative rather than a controlled same-machine comparison. VDEF updates remain slower than SQLite. At 100K Clips, VDEF read P50 was 0.017 ms, compared with 0.0093 ms for SQLite and 0.0031 ms for indexed Tar. Compaction took about 25 seconds at 100K. Full P50/P95/P99 results for all nine size/ratio cells are archived in the [WAL v2 CI run](https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46812123670).
