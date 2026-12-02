@@ -98,6 +98,8 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
         db.execute("CREATE TABLE clips (id TEXT PRIMARY KEY, video TEXT, t0 REAL, payload BLOB, label TEXT, reviewed INTEGER NOT NULL DEFAULT 0)")
         tar_path = Path(tmp) / "indexed-tar.tar"
         payload = b"v" * 1024
+        old_checkpoint_every = engine_module.CHECKPOINT_EVERY
+        engine_module.CHECKPOINT_EVERY = count + 1
         start = time.perf_counter()
         for i in range(count):
             cid = f"c{i:08d}"
@@ -107,6 +109,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             db.execute("INSERT INTO clips (id, video, t0, payload, label) VALUES (?, ?, ?, ?, ?)",
                        (cid, video, t0, payload, f"l{i % 8}"))
         db.commit()
+        engine_module.CHECKPOINT_EVERY = old_checkpoint_every
         ingest_seconds = time.perf_counter() - start
         # Build the large fixture without per-record fsync, then establish a
         # durable baseline before timing. Timed updates remain sync=True.
