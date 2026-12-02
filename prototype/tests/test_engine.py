@@ -15,7 +15,7 @@ import unittest
 import uuid
 import zlib
 
-from vde.engine import ClipNotFound, CorruptChunkError, Engine
+from vde.engine import ClipNotFound, CommitUncertainError, CorruptChunkError, Engine
 
 
 class EngineTest(unittest.TestCase):
@@ -155,7 +155,7 @@ class EngineTest(unittest.TestCase):
         cid = self._add()
         old_version = self.eng.stats()["version"]
         with patch.object(self.eng, "_write_manifest", side_effect=OSError("before replace")):
-            with self.assertRaises(OSError):
+            with self.assertRaises(CommitUncertainError):
                 self.eng.replace_track(cid, "video", b"lost")
         self.assertEqual(self.eng.stats()["version"], old_version)
         self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
@@ -479,7 +479,7 @@ class EngineTest(unittest.TestCase):
     def test_interrupted_commit_then_reopen_and_write(self):
         cid = self._add()
         with patch.object(self.eng, "_write_manifest", side_effect=OSError("interrupted")):
-            with self.assertRaises(OSError):
+            with self.assertRaises(CommitUncertainError):
                 self.eng.replace_track(cid, "video", b"uncommitted payload")
         self.eng.close()
         self.eng = Engine.open(self.root)
