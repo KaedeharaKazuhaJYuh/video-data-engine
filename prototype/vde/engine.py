@@ -39,6 +39,7 @@ DEFAULT_SEGMENT_SIZE = 64 * 1024 * 1024  # 64 MiB
 MAX_CHUNK_SIZE = 64 * 1024 * 1024
 MAX_ATTR_DEPTH = 32
 CHECKPOINT_EVERY = 2048  # 超过该条数的 WAL 自动 checkpoint
+WAL_ENVELOPE_VERSION = 1
 
 
 class VDEFError(Exception):
@@ -51,6 +52,14 @@ class CorruptChunkError(VDEFError):
 
 class ClipNotFound(VDEFError):
     """Clip 不存在。"""
+
+
+class CommitUncertainError(VDEFError):
+    """Manifest 已替换，但目录同步失败；重开后按版本查询再决定是否重试。"""
+
+    def __init__(self, version: int):
+        self.version = version
+        super().__init__(f"commit outcome uncertain at version {version}; reopen and inspect before retrying")
 
 
 def _crc(payload: bytes) -> int:
@@ -222,6 +231,8 @@ class Engine:
         self.sync = sync
         self._lock = threading.RLock()
         self._clips: Dict[str, dict] = {}
+        self._reader_pins: Dict[int, int] = {}
+        self._retired_segments: Dict[int, str] = {}
         self._segments: Dict[int, str] = {}      # seg id -> absolute path
         self._seg_sizes: Dict[int, int] = {}     # seg id -> current size
         self._next_seg = 1
@@ -337,13 +348,21 @@ class Engine:
                 entry = json.loads(line.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 break
-            if isinstance(entry, dict) and "record" in entry and "crc32" in entry:
+            if isinstance(entry, dict) and "record" in entry:
                 op = entry.get("record")
                 op_version = op.get("v") if isinstance(op, dict) else None
                 checksum = entry.get("crc32")
-                if type(checksum) is not int or not isinstance(op, dict):
+                envelope_version = entry.get("format", WAL_ENVELOPE_VERSION)
+                valid_envelope = (
+                    set(entry) <= {"format", "record", "crc32"}
+                    and type(envelope_version) is int
+                    and envelope_version == WAL_ENVELOPE_VERSION
+                    and type(checksum) is int
+                    and isinstance(op, dict)
+                )
+                if not valid_envelope:
                     if type(op_version) is int and op_version <= self._version:
-                        raise VDEFError("malformed committed WAL envelope")
+                        raise VDEFError("unsupported or malformed committed WAL envelope")
                     break
                 actual = _crc(_dumps(op).encode("utf-8"))
                 if actual != checksum:
@@ -351,7 +370,7 @@ class Engine:
                         raise VDEFError(f"WAL checksum mismatch at version {op_version}")
                     break
             else:
-                op = entry  # Legacy WAL records remain readable.
+                op = entry  # Legacy format 0: raw operation object without an envelope.
             version = op.get("v") if isinstance(op, dict) else None
             if type(version) is not int or version <= 0:
                 break
@@ -365,7 +384,7 @@ class Engine:
                 self._apply(op)
             except Exception as exc:
                 raise VDEFError(f"invalid committed WAL operation at version {version}") from exc
-            keep.append(line + b"\n")
+            keep.append(line + b"\\n")
             expected += 1
         if expected != self._version + 1:
             raise VDEFError(f"WAL missing committed version {expected}")
@@ -573,13 +592,19 @@ class Engine:
         op = dict(op)
         op["v"] = new_version
         body = _dumps(op).encode("utf-8")
-        line = _dumps({"record": op, "crc32": _crc(body)}) + "\n"
+        line = _dumps({"format": WAL_ENVELOPE_VERSION, "record": op, "crc32": _crc(body)}) + "\\n"
         try:
             with open(self._wal_path, "a", encoding="utf-8") as f:
                 f.write(line)
                 f.flush()
                 os.fsync(f.fileno())
             self._write_manifest(new_version)
+        except CommitUncertainError:
+            self._version = new_version
+            self._wal_lines += 1
+            self._apply(op)
+            self._write_failed = True
+            raise
         except OSError:
             self._write_failed = True
             raise
@@ -589,8 +614,10 @@ class Engine:
         if self._wal_lines >= CHECKPOINT_EVERY:
             try:
                 self.checkpoint()
+            except CommitUncertainError:
+                self._write_failed = True
             except OSError:
-                pass  # The WAL commit is already visible; retry maintenance later.
+                pass  # The committed WAL remains available for recovery.
 
     def _write_manifest(self, version: int, catalog: Optional[str] = None) -> None:
         if catalog is None:
@@ -611,7 +638,18 @@ class Engine:
             f.write(_dumps(man))
             f.flush()
             os.fsync(f.fileno())
-        _atomic_replace(tmp, os.path.join(self.root, MANIFEST))
+        destination = os.path.join(self.root, MANIFEST)
+        try:
+            _atomic_replace(tmp, destination)
+        except OSError as exc:
+            try:
+                with open(destination, "r", encoding="utf-8") as f:
+                    visible = json.load(f)
+            except (OSError, ValueError):
+                raise
+            if visible == man:
+                raise CommitUncertainError(version) from exc
+            raise
 
     def _manifest_catalog_name(self) -> str:
         return f"catalog.{self._catalog_version:06d}.json"
@@ -653,11 +691,50 @@ class Engine:
         except ValueError as exc:
             raise VDEFError(f"malformed clip record {cid!r}: {exc}") from exc
 
+    def _validate_operation(self, op: dict) -> None:
+        if not isinstance(op, dict):
+            raise VDEFError("WAL operation must be an object")
+        kind = op.get("op")
+        fields = {
+            "add_clip": {"op", "v", "clip"},
+            "set_attrs": {"op", "v", "id", "attrs"},
+            "set_track": {"op", "v", "id", "track", "extent"},
+            "del_clip": {"op", "v", "id"},
+        }.get(kind)
+        if fields is None or set(op) != fields:
+            raise VDEFError("unknown or malformed WAL operation")
+        if type(op["v"]) is not int or op["v"] <= 0:
+            raise VDEFError("invalid WAL operation version")
+        if kind == "add_clip":
+            rec = op["clip"]
+            if not isinstance(rec, dict):
+                raise VDEFError("malformed add_clip record")
+            cid = rec.get("id")
+            if not isinstance(cid, str) or cid in self._clips:
+                raise VDEFError("duplicate or invalid add_clip id")
+            self._validate_record(cid, rec)
+            return
+        cid = op["id"]
+        if not isinstance(cid, str) or cid not in self._clips:
+            raise VDEFError("WAL operation references missing Clip")
+        if kind == "set_attrs":
+            if not isinstance(op["attrs"], dict):
+                raise VDEFError("malformed set_attrs payload")
+            self._validate_attrs(op["attrs"])
+        elif kind == "set_track":
+            track, raw = op["track"], op["extent"]
+            if track not in TRACK_IDS or not isinstance(raw, dict):
+                raise VDEFError("malformed set_track payload")
+            updated = dict(self._clips[cid])
+            updated["tracks"] = dict(updated["tracks"])
+            updated["tracks"][track] = raw
+            self._validate_record(cid, updated)
+
     def _apply(self, op: dict) -> None:
+        self._validate_operation(op)
         kind = op["op"]
         if kind == "add_clip":
             rec = op["clip"]
-            self._validate_record(rec.get("id"), rec)
             self._clips[rec["id"]] = rec
         elif kind == "set_attrs":
             current = self._clips[op["id"]]
@@ -671,19 +748,41 @@ class Engine:
             updated["tracks"][op["track"]] = dict(op["extent"])
             self._clips[op["id"]] = updated
         elif kind == "del_clip":
-            self._clips.pop(op["id"], None)
-        else:
-            raise VDEFError(f"unknown op {kind!r}")
+            self._clips.pop(op["id"])
 
     # ------------------------------------------------------------------ read
+    def _release_reader_pin(self, segment_ids: Iterable[int]) -> None:
+        with self._lock:
+            for sid in segment_ids:
+                remaining = self._reader_pins.get(sid, 0) - 1
+                if remaining > 0:
+                    self._reader_pins[sid] = remaining
+                    continue
+                self._reader_pins.pop(sid, None)
+                retired = self._retired_segments.pop(sid, None)
+                if retired is not None:
+                    try:
+                        os.remove(retired)
+                        _fsync_directory(self.root)
+                    except OSError:
+                        # A leftover unreferenced Segment is safe for later cleanup.
+                        pass
+
     def get_clip(self, clip_id: str, tracks: Optional[Iterable[str]] = None) -> Dict[str, bytes]:
-        # Pin Segment files until the actual read completes; compaction uses the same lock.
         with self._lock:
             rec = self._clips.get(clip_id)
             if rec is None:
                 raise ClipNotFound(clip_id)
             wanted = list(tracks) if tracks is not None else list(rec["tracks"])
-            return _read_tracks(rec, wanted, self._segments, self._seg_sizes)
+            segment_ids = {rec["tracks"][name]["seg"] for name in wanted if name in rec["tracks"]}
+            segments = {sid: self._segments[sid] for sid in segment_ids}
+            sizes = {sid: self._seg_sizes[sid] for sid in segment_ids}
+            for sid in segment_ids:
+                self._reader_pins[sid] = self._reader_pins.get(sid, 0) + 1
+        try:
+            return _read_tracks(rec, wanted, segments, sizes)
+        finally:
+            self._release_reader_pin(segment_ids)
 
     def attrs(self, clip_id: str) -> dict:
         with self._lock:
@@ -801,6 +900,9 @@ class Engine:
             self._version += 1
             try:
                 self.checkpoint()
+            except CommitUncertainError:
+                self._write_failed = True
+                raise
             except OSError:
                 self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
                 self._version -= 1
@@ -808,12 +910,16 @@ class Engine:
             self._next_seg = max(new_segments, default=0) + 1
             removed_segment = False
             for sid, path in old_segments.items():
-                if sid not in new_segments:
-                    try:
-                        os.remove(path)
-                        removed_segment = True
-                    except OSError:
-                        pass
+                if sid in new_segments:
+                    continue
+                if self._reader_pins.get(sid, 0):
+                    self._retired_segments[sid] = path
+                    continue
+                try:
+                    os.remove(path)
+                    removed_segment = True
+                except OSError:
+                    pass
             if removed_segment:
                 _fsync_directory(self.root)
             after = self.stats()
