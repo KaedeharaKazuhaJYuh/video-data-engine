@@ -39,6 +39,7 @@ python -m bench.scale_eval --clips 1000 10000 --read-ratios 90 50 10 --snapshot-
 python -m bench.scale_eval --clips 100000 --read-ratios 90 50 10 --snapshot-counts 1 --out bench/scale_100k.json
 python -m bench.backends_eval --clips 1000 10000 100000 --out bench/backend_results.json
 python -m bench.ablation_eval --clips 1000 --updates 200 --snapshot-counts 0 1 10 --out bench/ablation_results.json
+python -m bench.train_probe --videos /data/authorized-videos --dataset /data/vdef-corpus --device cuda --workers 4 --steps 500
 ```
 
 The microbenchmark uses synthetic payloads and reports results for one host and run configuration. It is not evidence of production training throughput. The scheduler program is a discrete-event simulation, not a measurement of real GPU utilization.
@@ -92,7 +93,7 @@ python -m vde.media_cli ./videos ./dataset --clip-seconds 2
 
 The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. It supports spawned multi-process read-only DataLoader workers; worker processes reopen no write handle, and a parent-held snapshot pins the read version. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
 
-The ingester launches one FFmpeg decode pipeline per source video, streams sampled JPEG frames into temporary files, and slices PCM audio per Clip. Short final intervals retain their exact timeline bounds and reuse the last available frame where necessary. The integration test uses synthetic FFmpeg video and audio. No external corpus or GPU runner is available in CI, so real-corpus GPU training throughput remains an environment-dependent experiment.
+The ingester launches one FFmpeg decode pipeline per source video, streams sampled JPEG frames into temporary files, and slices PCM audio per Clip. Short final intervals retain their exact timeline bounds and reuse the last available frame where necessary. The integration test uses synthetic FFmpeg video and audio. `bench/train_probe.py` now provides a local end-to-end entry point for a mounted corpus and CUDA device. It measures one-pass FFmpeg ingest, multi-worker JPEG decode, loader wait, and a small self-supervised reconstruction step. This probe has not been run here because no corpus or GPU runner is attached; it measures pipeline readiness, not model quality.
 
 ## Research roadmap
 
@@ -101,7 +102,7 @@ The ingester launches one FFmpeg decode pipeline per source video, streams sampl
 3. **Training workloads**. FFmpeg ingestion and a snapshot-backed PyTorch Dataset adapter are available. A licensed real-video corpus and PyTorch installation are still required to measure real loader wait and training throughput.
 4. **Scale-out**. Evaluate metadata memory, native hot paths, sharded indexes, object storage, tiering, and only then multi-writer consistency.
 
-Current validation includes phase-one correctness tests, the synthetic scale harness, snapshot measurements, and spawned CPU PyTorch DataLoader integration. CI now runs the 1K/10K/100K mixed workload, LanceDB/WebDataset comparison, and WAL/COW-MVCC ablations and archives their JSON results. Real-corpus/GPU training measurements still require a licensed dataset mounted in the runner with an available GPU.
+Current validation includes phase-one correctness tests, the synthetic scale harness, snapshot measurements, and spawned CPU PyTorch DataLoader integration. CI now runs the 1K/10K/100K mixed workload, LanceDB/WebDataset comparison, and WAL/COW-MVCC ablations and archives their JSON results. The real-corpus/GPU probe requires a licensed local corpus and an available CUDA host; its output is not claimed until run on that host.
 
 ## Phase 4 progress
 
