@@ -22,9 +22,17 @@ class VDEFDataset(Dataset):
     """
 
     def __init__(self, root: str, clip_ids: list[str] | None = None):
-        self.engine = Engine.open(root)
+        self.root = str(root)
+        self.engine = Engine.open(self.root)
         self.snapshot = self.engine.snapshot()
-        self.clip_ids = clip_ids or self.snapshot.clip_ids()
+        self.clip_ids = list(clip_ids) if clip_ids is not None else self.snapshot.clip_ids()
+
+    def __getstate__(self) -> dict:
+        # Spawn workers receive only the immutable snapshot view and reopen no
+        # Engine, avoiding pickling locks, WAL state, or writable handles.
+        state = self.__dict__.copy()
+        state["engine"] = None
+        return state
 
     def __len__(self) -> int:
         return len(self.clip_ids)
@@ -40,7 +48,9 @@ class VDEFDataset(Dataset):
 
     def close(self) -> None:
         self.snapshot = None
-        self.engine.close()
+        if self.engine is not None:
+            self.engine.close()
+            self.engine = None
 
     def __enter__(self):
         return self
