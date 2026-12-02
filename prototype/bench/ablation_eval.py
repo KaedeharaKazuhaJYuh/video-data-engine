@@ -85,7 +85,10 @@ def cow_mvcc_case(clips: int, updates: int, snapshot_count: int, root: Path) -> 
             snapshot.get_clip("c00000000", ["video"])["video"] == b"a" * 1024
             for snapshot in snapshots
         )
-        held = engine.compact()
+        try:
+            held = engine.compact()
+        except Exception as exc:
+            held = {"blocked": True, "reason": str(exc)}
         allocated_with_snapshots = engine.stats()["allocated_bytes"]
         snapshots.clear()
         gc.collect()
