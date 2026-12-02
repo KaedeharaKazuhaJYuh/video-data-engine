@@ -5,6 +5,8 @@ import json
 import shutil
 import subprocess
 import tempfile
+import math
+import struct
 import unittest
 from pathlib import Path
 
@@ -44,6 +46,38 @@ class MediaIntegrationTest(unittest.TestCase):
             self.assertEqual(last["t1"] - last["t0"], 0.5)
             self.assertEqual(last["video"], "sample.mp4")
             engine.close()
+
+    def test_audio_pcm_is_aligned_to_video_pts_origin(self):
+        with tempfile.TemporaryDirectory(prefix="vdef-pts-audio-") as tmp:
+            root = Path(tmp)
+            source = root / "input"
+            source.mkdir()
+            video = source / "offset-audio.mkv"
+            subprocess.run([
+                shutil.which("ffmpeg"), "-v", "error",
+                "-f", "lavfi", "-i", "testsrc=duration=3:size=96x64:rate=10",
+                "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=frequency=440:duration=2.5",
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "mpeg4",
+                "-c:a", "pcm_s16le", "-shortest", "-y", str(video),
+            ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            dataset_root = root / "dataset"
+            ingest_videos(str(source), str(dataset_root), clip_seconds=1)
+            with VDEFDataset(str(dataset_root)) as dataset:
+                item = dataset[0]
+                pcm = item["audio_pcm_s16le"]
+                self.assertEqual(len(pcm), 16000 * 2)
+                early_count = 3000
+                early = struct.unpack(f"<{early_count}h", pcm[:early_count * 2])
+                tone_start = 10000
+                tone_count = 3000
+                tone = struct.unpack(f"<{tone_count}h",
+                                     pcm[tone_start * 2:(tone_start + tone_count) * 2])
+                early_rms = math.sqrt(sum(sample * sample for sample in early) / early_count)
+                tone_rms = math.sqrt(sum(sample * sample for sample in tone) / tone_count)
+                self.assertLess(early_rms, 2.0)
+                self.assertGreater(tone_rms, 100.0)
+                self.assertAlmostEqual(item["timeline"]["audio_start_offset"], 0.5, delta=0.05)
+                self.assertAlmostEqual(item["timeline"]["video_pts_time"], 0.5, delta=0.05)
 
     def test_duplicate_basenames_get_distinct_video_ids(self):
         with tempfile.TemporaryDirectory(prefix="vdef-media-ids-") as tmp:

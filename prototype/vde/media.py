@@ -72,10 +72,15 @@ def _probe(path: Path, ffprobe: str) -> dict:
             break
     frame_interval = 1.0 / frame_rate if frame_rate > 0 else 0.0
     video_start = float(video_stream.get("start_time", 0) or 0)
+    audio_stream = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    raw_audio_start = audio_stream.get("start_time")
+    audio_start = (float(raw_audio_start)
+                   if raw_audio_start not in (None, "N/A") else video_start)
+    audio_offset = audio_start - video_start
     last_video_frame = max(video_start, video_start + video_duration - frame_interval) if frame_interval else video_start + video_duration
     return {"duration": duration, "first_video_frame": video_start,
-            "last_video_frame": last_video_frame,
-            "has_audio": any(s.get("codec_type") == "audio" for s in streams)}
+            "last_video_frame": last_video_frame, "audio_start": audio_start,
+            "audio_offset": audio_offset, "has_audio": bool(audio_stream)}
 
 
 def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
@@ -129,6 +134,7 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                 if info["has_audio"]:
                     command += [
                         "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                        "-af", f"asetpts=PTS-STARTPTS+{info['audio_offset']:.12g}/TB,aresample=async=1:first_pts=0",
                         "-f", "s16le", str(audio_path),
                     ]
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -171,7 +177,9 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                             "video": frame_path.read_bytes(),
                             "text": json.dumps(
                                 {"source": video_id, "start": t0, "end": t1,
-                                 "sample_time": sample_time},
+                                 "sample_time": sample_time,
+                                 "video_pts_time": info["first_video_frame"] + sample_time,
+                                 "audio_start_offset": info["audio_offset"]},
                                 separators=(",", ":"),
                             ).encode("utf-8"),
                         }
@@ -179,7 +187,8 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                             start_sample = round(t0 * 16000)
                             sample_count = round((t1 - t0) * 16000)
                             audio_file.seek(start_sample * 2)
-                            tracks["audio"] = audio_file.read(sample_count * 2)
+                            audio_pcm = audio_file.read(sample_count * 2)
+                            tracks["audio"] = audio_pcm.ljust(sample_count * 2, b"\x00")
                         engine.add_clip(
                             video_id, t0, t1, tracks,
                             {"source_id": video_id, "clip_index": index,
