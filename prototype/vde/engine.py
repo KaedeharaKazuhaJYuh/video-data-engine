@@ -603,6 +603,7 @@ class Engine:
             self._version = new_version
             self._wal_lines += 1
             self._apply(op)
+            self._rebuild_indexes()
             self._write_failed = True
             raise
         except OSError:
