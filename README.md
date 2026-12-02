@@ -56,7 +56,19 @@ Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linu
 
 The five-sample P95 is a small-run estimate and is sensitive to host scheduling. The benchmark runs again in CI; compare the same commit and runner before attributing differences to code.
 
-The previously published mixed-workload table was removed: its evaluator had a syntax defect and ran reads and updates in separate batches. The corrected harness now interleaves operations and has a passing smoke run; the full 1K/10K/100K mixed-workload matrix still needs to be rerun before publishing replacement comparison numbers. The Tar comparator is explicitly an indexed, uncompressed-Tar random read, not a WebDataset result.
+旧规模评测脚本曾有语法错误，且将读取与更新分批执行，旧结果已弃用。修正版现已交错执行读写；SQLite 和索引 Tar 规模矩阵由 CI 归档。Tar 对照是未压缩 Tar 的索引随机读取，不代表 WebDataset。
+
+### 并发读写对照（同机、同负载、同持久化语义）
+
+GitHub Actions run [46847427240](https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240) 在同一 Ubuntu 26.04 runner、Python 3.12.16、4 vCPU 上运行。每种读写比例均为 1K Clips、600 个随机交错操作、4 个读线程、2 个写线程、1 KiB payload；VDEF 使用 `sync=True`，SQLite 使用 WAL + `synchronous=FULL`，每次更新都提交。后端执行顺序按比例交替，减少固定先后顺序影响。
+
+| 读/写比例 | VDEF ops/s | SQLite ops/s | VDEF 读 P50/P95/P99（ms） | VDEF 写 P50/P95/P99（ms） |
+| ---: | ---: | ---: | ---: | ---: |
+| 90/ 10 | 12,120.5 | 27,564.42 | 0.1646 / 1.1747 / 4.6898 | 0.3812 / 1.5928 / 5.3252 |
+| 50/ 50 | 5,273.78 | 7,109.5 | 0.1597 / 5.668 / 30.362 | 0.2989 / 1.0641 / 5.0474 |
+| 10/ 90 | 3,342.53 | 5,059.01 | 1.7155 / 42.3257 / 54.8351 | 0.2923 / 0.9581 / 14.09 |
+
+详细延迟、SQLite 分位数和环境元数据见 [fair_concurrency_reference.json](prototype/bench/fair_concurrency_reference.json)。这是单次小规模合成测量，SQLite 在三个比例下的总吞吐均高于 VDEF；它不能代表不同硬件、冷缓存或真实训练数据。Lance keyed update 与 WebDataset 顺序流使用不同访问/持久化契约，继续在独立基准中报告，不混入该排名。
 
 ### Optional Rust batch reader
 
@@ -92,7 +104,7 @@ FFmpeg and FFprobe are needed for local video ingestion. The ingester samples a 
 python -m vde.media_cli ./videos ./dataset --clip-seconds 2
 ```
 
-The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. It supports spawned multi-process read-only DataLoader workers; worker processes reopen no write handle, and a parent-held snapshot pins the read version. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
+The optional `VDEFDataset` adapter reads a retained VDEF snapshot and returns encoded frame bytes, PCM bytes, timeline metadata, and attributes. It supports spawned multi-process read-only DataLoader workers; worker processes reopen no write handle, and a parent-held snapshot pins the read version. Snapshot pickling writes metadata to a temporary SQLite catalog and serializes a small descriptor instead of copying the full Python Clip map into each worker. The adapter deliberately leaves image/audio decoding and transforms to the caller. Run `python -m unittest discover -s tests -v` to execute the FFmpeg-generated media integration test when FFmpeg is installed.
 
 The ingester launches one FFmpeg decode pipeline per source video, streams sampled JPEG frames into temporary files, and slices PCM audio per Clip. Short final intervals retain their exact timeline bounds and reuse the last available frame where necessary. The integration test uses synthetic FFmpeg video and audio. `bench/train_probe.py` now provides a local end-to-end entry point for a mounted corpus and CUDA device. It measures one-pass FFmpeg ingest, multi-worker JPEG decode, loader wait, and a small self-supervised reconstruction step. This probe has not been run here because no corpus or GPU runner is attached; it measures pipeline readiness, not model quality.
 

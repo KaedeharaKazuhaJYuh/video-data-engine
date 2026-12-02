@@ -1,0 +1,169 @@
+{
+  "benchmark": "concurrent fair read/update comparison",
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "cpu_count": 4,
+    "fsync": true
+  },
+  "results": [
+    {
+      "clips": 1000,
+      "read_ratio_percent": 90,
+      "readers": 4,
+      "writers": 2,
+      "payload_bytes": 1024,
+      "seed": 41,
+      "backend_order": [
+        "VDEF",
+        "SQLite"
+      ],
+      "results": [
+        {
+          "backend": "VDEF",
+          "operations": 600,
+          "reads": 535,
+          "writes": 65,
+          "elapsed_seconds": 0.0495,
+          "throughput_ops_per_second": 12120.5,
+          "read_ms": {
+            "p50": 0.1646,
+            "p95": 1.1747,
+            "p99": 4.6898
+          },
+          "write_ms": {
+            "p50": 0.3812,
+            "p95": 1.5928,
+            "p99": 5.3252
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        },
+        {
+          "backend": "SQLite",
+          "operations": 600,
+          "reads": 535,
+          "writes": 65,
+          "elapsed_seconds": 0.0218,
+          "throughput_ops_per_second": 27564.42,
+          "read_ms": {
+            "p50": 0.0385,
+            "p95": 0.1668,
+            "p99": 0.2729
+          },
+          "write_ms": {
+            "p50": 0.323,
+            "p95": 0.9924,
+            "p99": 5.5545
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        }
+      ]
+    },
+    {
+      "clips": 1000,
+      "read_ratio_percent": 50,
+      "readers": 4,
+      "writers": 2,
+      "payload_bytes": 1024,
+      "seed": 41,
+      "backend_order": [
+        "SQLite",
+        "VDEF"
+      ],
+      "results": [
+        {
+          "backend": "SQLite",
+          "operations": 600,
+          "reads": 280,
+          "writes": 320,
+          "elapsed_seconds": 0.0844,
+          "throughput_ops_per_second": 7109.5,
+          "read_ms": {
+            "p50": 0.0368,
+            "p95": 0.1636,
+            "p99": 0.2339
+          },
+          "write_ms": {
+            "p50": 0.0357,
+            "p95": 0.3991,
+            "p99": 0.5388
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        },
+        {
+          "backend": "VDEF",
+          "operations": 600,
+          "reads": 280,
+          "writes": 320,
+          "elapsed_seconds": 0.1138,
+          "throughput_ops_per_second": 5273.78,
+          "read_ms": {
+            "p50": 0.1597,
+            "p95": 5.668,
+            "p99": 30.362
+          },
+          "write_ms": {
+            "p50": 0.2989,
+            "p95": 1.0641,
+            "p99": 5.0474
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        }
+      ]
+    },
+    {
+      "clips": 1000,
+      "read_ratio_percent": 10,
+      "readers": 4,
+      "writers": 2,
+      "payload_bytes": 1024,
+      "seed": 41,
+      "backend_order": [
+        "VDEF",
+        "SQLite"
+      ],
+      "results": [
+        {
+          "backend": "VDEF",
+          "operations": 600,
+          "reads": 77,
+          "writes": 523,
+          "elapsed_seconds": 0.1795,
+          "throughput_ops_per_second": 3342.53,
+          "read_ms": {
+            "p50": 1.7155,
+            "p95": 42.3257,
+            "p99": 54.8351
+          },
+          "write_ms": {
+            "p50": 0.2923,
+            "p95": 0.9581,
+            "p99": 14.09
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        },
+        {
+          "backend": "SQLite",
+          "operations": 600,
+          "reads": 77,
+          "writes": 523,
+          "elapsed_seconds": 0.1186,
+          "throughput_ops_per_second": 5059.01,
+          "read_ms": {
+            "p50": 0.0233,
+            "p95": 0.0711,
+            "p99": 0.0933
+          },
+          "write_ms": {
+            "p50": 0.015,
+            "p95": 0.3755,
+            "p99": 0.4241
+          },
+          "transaction_semantics": "per-operation durable update; VDEF sync=True, SQLite WAL synchronous=FULL"
+        }
+      ]
+    }
+  ],
+  "run_url": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240",
+  "commit_sha": "58a530b614fe9e8afecada415d088d3879154af1"
+}
