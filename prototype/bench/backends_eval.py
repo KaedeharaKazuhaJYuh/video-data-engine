@@ -54,7 +54,7 @@ def lance_case(count: int, operations: int, seed: int, root: Path) -> dict:
         clip_id = f"c{rng.randrange(count):08d}"
         if i % 2 == 0:
             start = time.perf_counter()
-            result = table.query().where(f"clip_id = '{clip_id}'").select(["payload"]).limit(1).to_list()
+            result = table.search().where(f"clip_id = '{clip_id}'").select(["payload"]).limit(1).to_list()
             if len(result) != 1 or len(result[0]["payload"]) != 1024:
                 raise RuntimeError(f"Lance read mismatch for {clip_id}")
             reads.append((time.perf_counter() - start) * 1000)
