@@ -91,7 +91,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
     with tempfile.TemporaryDirectory(prefix="vdef-scale-") as tmp:
         vdef_root = Path(tmp) / "vdef"
         sqlite_path = Path(tmp) / "baseline.sqlite"
-        engine = Engine.open(str(vdef_root), create=True, sync=True)
+        engine = Engine.open(str(vdef_root), create=True, sync=False)
         db = sqlite3.connect(sqlite_path)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
@@ -108,6 +108,10 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
                        (cid, video, t0, payload, f"l{i % 8}"))
         db.commit()
         ingest_seconds = time.perf_counter() - start
+        # Build the large fixture without per-record fsync, then establish a
+        # durable baseline before timing. Timed updates remain sync=True.
+        engine.sync = True
+        engine.checkpoint()
         ids = [f"c{i:08d}" for i in range(count)]
 
         with tarfile.open(tar_path, "w") as archive:
@@ -197,6 +201,7 @@ def run_case(count: int, read_percent: int, seed: int, snapshot_count: int) -> d
             "dead_bytes_before_compaction": dead_bytes_before_compaction,
             "reclaimed_bytes": compact_result["reclaimed_bytes"],
             "sqlite_sync": "FULL", "vdef_sync": True,
+            "fixture_ingest_sync": False, "fixture_checkpointed_before_timing": True,
         }
 
 
