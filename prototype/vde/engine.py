@@ -625,10 +625,10 @@ class Engine:
             self._write_failed = True
             raise
         except OSError as exc:
+            # WAL append/fsync failures have the same recovery contract for
+            # WAL-only and Manifest-backed operations: reopen before retrying.
             self._write_failed = True
-            if wal_only:
-                raise CommitUncertainError(new_version) from exc
-            raise
+            raise CommitUncertainError(new_version) from exc
         self._version = new_version
         self._wal_lines += 1
         self._apply(op)

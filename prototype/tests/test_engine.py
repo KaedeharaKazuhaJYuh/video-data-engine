@@ -215,6 +215,38 @@ class EngineTest(unittest.TestCase):
         finally:
             reopened.close()
 
+    def test_structural_wal_fsync_failure_uses_uncertain_error(self):
+        import vde.engine as engine_module
+
+        cid = self._add()
+        old_version = self.eng.stats()["version"]
+        real_fsync = engine_module.os.fsync
+        calls = 0
+
+        def fail_wal_fsync(fd):
+            nonlocal calls
+            calls += 1
+            if calls == 2:  # Segment fsync succeeds; WAL fsync fails.
+                raise OSError("injected WAL fsync failure")
+            return real_fsync(fd)
+
+        with patch("vde.engine.os.fsync", side_effect=fail_wal_fsync):
+            with self.assertRaises(engine_module.CommitUncertainError) as caught:
+                self.eng.replace_track(cid, "video", b"not-yet-committed")
+
+        self.assertEqual(caught.exception.version, old_version + 1)
+        self.assertEqual(self.eng.stats()["version"], old_version)
+        self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
+        with self.assertRaisesRegex(Exception, "reopen"):
+            self.eng.update_attrs(cid, {"label": "blocked"})
+
+        reopened = Engine.open(self.root)
+        try:
+            self.assertEqual(reopened.stats()["version"], old_version)
+            self.assertEqual(reopened.get_clip(cid, ["video"])["video"], b"V" * 4096)
+        finally:
+            reopened.close()
+
     def test_wal_envelope_and_legacy_formats_replay(self):
         cid = self._add()
         wal = os.path.join(self.root, "wal.log")
