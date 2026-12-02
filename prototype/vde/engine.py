@@ -175,6 +175,7 @@ class Snapshot:
         self._ipc_meta_finalizer = None
         self._ipc_conn = None
         self._ipc_lock = threading.RLock()
+        self._clip_order = None
 
     def _ensure_ipc_catalog(self) -> str:
         if self._ipc_meta_path is not None:
@@ -222,6 +223,7 @@ class Snapshot:
         self._ipc_meta_finalizer = None
         self._ipc_conn = None
         self._ipc_lock = threading.RLock()
+        self._clip_order = None
 
     def _connection(self):
         if self._ipc_conn is None:
@@ -253,8 +255,10 @@ class Snapshot:
 
     def clip_id_at(self, index: int) -> str:
         if self._clips is not None:
+            if self._clip_order is None:
+                self._clip_order = tuple(self._clips)
             try:
-                return next(iter(self._clips)) if index == 0 else list(self._clips)[index]
+                return self._clip_order[index]
             except IndexError:
                 raise IndexError(index) from None
         with self._ipc_lock:
