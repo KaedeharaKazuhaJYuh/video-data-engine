@@ -555,6 +555,18 @@ class EngineTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "WAL checksum mismatch"):
             Engine.open(self.root)
 
+    def test_wal_rejects_unknown_committed_envelope_version(self):
+        self._add()
+        wal = os.path.join(self.root, "wal.log")
+        with open(wal, "r+", encoding="utf-8") as stream:
+            envelope = json.loads(stream.readline())
+            envelope["format"] = 3
+            stream.seek(0)
+            stream.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+            stream.truncate()
+        with self.assertRaisesRegex(Exception, "unsupported or malformed committed WAL envelope"):
+            Engine.open(self.root)
+
     def test_uncommitted_wal_tail_is_dropped(self):
         cid = self._add()
         self.eng.close()
@@ -614,13 +626,63 @@ class EngineTest(unittest.TestCase):
     def test_compaction_preserves_active_snapshot(self):
         cid = self._add()
         snap = self.eng.snapshot()
+        old_path = snap._segments[self.eng._clips[cid]["tracks"]["video"]["seg"]]
         self.eng.replace_track(cid, "video", b"new")
-        with self.assertRaisesRegex(Exception, "active snapshots"):
-            self.eng.compact()
+        self.eng.compact(max_segments=1)
         self.assertEqual(snap.get_clip(cid, ["video"])["video"], b"V" * 4096)
-        del snap
-        self.eng.compact()
+        self.assertTrue(os.path.exists(old_path))
+        snap.close()
+        self.assertFalse(os.path.exists(old_path))
         self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"new")
+
+    def test_bounded_compaction_never_deletes_concurrent_new_segment(self):
+        import vde.engine as engine_module
+
+        cid = self._add()
+        entered = threading.Event()
+        release = threading.Event()
+        original = engine_module._read_extent
+        outcome = {}
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release compaction")
+            return original(*args, **kwargs)
+
+        def run_compaction():
+            try:
+                outcome["result"] = self.eng.compact(max_segments=1)
+            except Exception as exc:
+                outcome["error"] = exc
+
+        with patch("vde.engine._read_extent", side_effect=delayed):
+            thread = threading.Thread(target=run_compaction)
+            thread.start()
+            self.assertTrue(entered.wait(2))
+            new_id = self._add(video="concurrent")
+            new_sid = self.eng._clips[new_id]["tracks"]["video"]["seg"]
+            new_path = self.eng._segments[new_sid]
+            release.set()
+            thread.join(5)
+
+        self.assertNotIn("error", outcome)
+        self.assertTrue(os.path.exists(new_path))
+        self.assertIn(new_sid, self.eng._segments)
+        self.assertEqual(self.eng.get_clip(new_id, ["video"])["video"], b"V" * 4096)
+        self.assertEqual(outcome["result"]["compacted_segments"], 1)
+
+    def test_bounded_compaction_advances_one_segment_at_a_time(self):
+        self.eng.close()
+        self.eng = Engine.open(self.root, segment_size=5000)
+        ids = [self._add(video=f"v{i}") for i in range(3)]
+        before = self.eng.stats()["segments"]
+        result = self.eng.compact(max_segments=1, max_input_bytes=5000)
+        self.assertEqual(result["compacted_segments"], 1)
+        self.assertLessEqual(result["input_bytes"], 5000)
+        self.assertGreaterEqual(self.eng.stats()["segments"], before)
+        for cid in ids:
+            self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
 
     def test_default_id_survives_delete_and_reopen(self):
         first, second = self._add(), self._add()

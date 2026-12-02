@@ -25,7 +25,7 @@ Generated clips contain synthetic bytes and exercise storage behavior. See [VDEF
 - Attribute values are validated and deep-copied when passed in or returned.
 - WAL replay requires a contiguous committed version sequence. Missing committed operations fail closed. Uncommitted tail records and bytes beyond committed Segment lengths are discarded.
 - Segment and payload sizes are bounded. Chunks roll over to the next Segment before crossing its configured size.
-- An active in-process snapshot prevents compaction. One Engine instance owns a dataset directory. Multi-process coordination is outside the prototype's scope.
+- Active Snapshots pin their Segment files while bounded Compaction publishes a new mapping. Retired files are unlinked after the final reader/Snapshot/Compaction pin is released. One Engine instance owns a dataset directory; multi-process writers remain outside scope.
 
 ## Tests and benchmark
 
@@ -119,9 +119,15 @@ Current validation includes phase-one correctness tests, the synthetic scale har
 
 ## Phase 4 progress
 
-Snapshots now copy the Clip map but share immutable Clip records. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
+Snapshots copy the outer Clip map and share immutable Clip records; spawned workers receive a small file-backed metadata descriptor. An attribute or Track update creates a new record for that Clip, so older snapshots keep the prior value. Normal Clip reads also reuse immutable records without deep-copying them. The regression test checks sharing and snapshot isolation.
 
-The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapshots. It reports Python allocation tracing (not total process RSS); sync is disabled only during fixture ingestion, and the timed region includes snapshot creation only. The outer Clip dictionary is still copied for each snapshot, so creation remains O(number of Clips). Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. The optional Rust batch reader is correct, but the first CI microbenchmark below was slower than the Python fallback; treat it as an experimental path, not an optimization win.
+The checked-in table above measures 1K, 10K and 100K Clips with 1 and 10 snapshots. It reports Python allocation tracing (not total process RSS); sync is disabled only during fixture ingestion, and the timed region includes snapshot creation only. In-process creation remains O(number of Clips), while spawned workers avoid copying that Python dictionary. CI now measures worker RSS, descriptor size and read throughput separately. Persistent maps, sharded metadata indexes, object storage, tiering, and distributed writers remain future work. The optional Rust batch reader is correct, but the first CI microbenchmark below was slower than the Python fallback; treat it as an experimental path, not an optimization win.
+
+## Bounded maintenance and contention metrics
+
+`Engine.compact(max_segments=..., max_input_bytes=...)` rewrites a bounded input set. Concurrently created Segments are preserved by construction, active Snapshots remain readable, and each pass reports input bytes and Segment count. Engine stats expose aggregate global-lock wait, acquisition count, checkpoint runs and checkpoint time. WAL threshold crossing marks checkpoint maintenance due without adding Catalog serialization to the committing write; explicit maintenance or `close()` performs the checkpoint.
+
+Linux CI runs independent spawn-worker memory/read measurements and a sustained reader/writer/Compaction stress workload. These synthetic results diagnose metadata and lock costs; real-corpus GPU throughput remains a separate experiment.
 
 ## Repository map
 

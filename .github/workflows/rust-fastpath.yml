@@ -8,6 +8,7 @@ on:
       - "README.md"
       - "docs/02-技术方案.md"
       - "docs/03-评测方案.md"
+      - "docs/VDEF-1-format.md"
   pull_request:
     paths:
       - "prototype/**"
@@ -15,6 +16,7 @@ on:
       - "README.md"
       - "docs/02-技术方案.md"
       - "docs/03-评测方案.md"
+      - "docs/VDEF-1-format.md"
   workflow_dispatch:
 
 jobs:
@@ -95,6 +97,27 @@ jobs:
         with:
           name: snapshot-scaling-${{ github.run_id }}
           path: /tmp/snapshot-scale.json
+          if-no-files-found: error
+          retention-days: 90
+
+  snapshot-process-cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m bench.snapshot_process_eval --clips 1000 10000 --workers 1 4 --reads-per-worker 500 --out /tmp/snapshot-process.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - run: python -m bench.stress_eval --clips 1000 --seconds 15 --readers 4 --out /tmp/stress.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-process-stress-${{ github.run_id }}
+          path: |
+            /tmp/snapshot-process.json
+            /tmp/stress.json
           if-no-files-found: error
           retention-days: 90
 
