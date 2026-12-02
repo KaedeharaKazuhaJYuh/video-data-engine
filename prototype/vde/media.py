@@ -73,7 +73,8 @@ def _probe(path: Path, ffprobe: str) -> dict:
     frame_interval = 1.0 / frame_rate if frame_rate > 0 else 0.0
     video_start = float(video_stream.get("start_time", 0) or 0)
     last_video_frame = max(video_start, video_start + video_duration - frame_interval) if frame_interval else video_start + video_duration
-    return {"duration": duration, "last_video_frame": last_video_frame,
+    return {"duration": duration, "first_video_frame": video_start,
+            "last_video_frame": last_video_frame,
             "has_audio": any(s.get("codec_type") == "audio" for s in streams)}
 
 
@@ -102,15 +103,22 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
                 t1 = min((index + 1) * clip_seconds, duration)
                 if t1 > t0:
                     midpoint = (t0 + t1) / 2
-                    intervals.append((index, t0, t1, min(midpoint, info["last_video_frame"])))
+                    sample_time = (info["first_video_frame"] if duration <= clip_seconds
+                               else min(midpoint, info["last_video_frame"]))
+                    intervals.append((index, t0, t1, sample_time))
             if not intervals:
                 continue
 
             with tempfile.TemporaryDirectory(prefix="vdef-decode-") as temp:
                 temp_root = Path(temp)
                 audio_path = temp_root / "audio.pcm"
-                video_sample_start = min(clip_seconds / 2, info["last_video_frame"])
-                video_filter = f"fps=1/{clip_seconds:.12g}:start_time={video_sample_start:.12g}"
+                if duration <= clip_seconds:
+                    # Extremely short sources may not reach the nominal fps
+                    # filter timestamp. Select their first real frame instead.
+                    video_filter = r"select=eq(n\\,0)"
+                else:
+                    video_sample_start = clip_seconds / 2
+                    video_filter = f"fps=1/{clip_seconds:.12g}:start_time={video_sample_start:.12g}"
                 command = [
                     ffmpeg_path, "-v", "error", "-i", str(path),
                     "-map", "0:v:0", "-vf", video_filter, "-an",
