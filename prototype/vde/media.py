@@ -12,6 +12,7 @@ import math
 from fractions import Fraction
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .engine import Engine
@@ -21,6 +22,31 @@ def _run(args: list[str], timeout: int = 120) -> bytes:
     result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, timeout=timeout)
     return result.stdout
+
+
+def _iter_jpegs(stream, chunk_size: int = 64 * 1024):
+    """Yield complete JPEGs from an image2pipe stream without buffering the video."""
+    buffer = bytearray()
+    while True:
+        chunk = stream.read(chunk_size)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        while True:
+            start = buffer.find(b"\\xff\\xd8")
+            if start < 0:
+                if len(buffer) > 1:
+                    del buffer[:-1]
+                break
+            end = buffer.find(b"\\xff\\xd9", start + 2)
+            if end < 0:
+                if start:
+                    del buffer[:start]
+                break
+            yield bytes(buffer[start:end + 2])
+            del buffer[:end + 2]
+    if buffer:
+        raise RuntimeError("FFmpeg image2pipe ended with a truncated JPEG")
 
 
 def _probe(path: Path, ffprobe: str) -> dict:
@@ -67,34 +93,89 @@ def ingest_videos(source: str, dataset: str, clip_seconds: float = 2.0,
     try:
         for path in files:
             info = _probe(path, ffprobe_path)
-            count = max(1, math.ceil((info["duration"] - 1e-9) / clip_seconds))
+            duration = info["duration"]
+            count = max(1, math.ceil((duration - 1e-9) / clip_seconds))
             video_id = path.relative_to(source_root).as_posix()
-            for i in range(count):
-                t0 = i * clip_seconds
-                t1 = min((i + 1) * clip_seconds, info["duration"])
-                if t1 <= t0:
-                    continue
-                midpoint = (t0 + t1) / 2
-                sample_time = min(midpoint, info["last_video_frame"])
-                frame = _run([ffmpeg_path, "-v", "error", "-i", str(path),
-                              "-ss", f"{sample_time:.6f}", "-frames:v", "1", "-f", "image2pipe",
-                              "-vcodec", "mjpeg", "pipe:1"])
-                if not frame:
-                    raise RuntimeError(f"FFmpeg returned an empty frame for {path} at {midpoint:.3f}s")
-                tracks = {"video": frame,
-                          "text": json.dumps({"source": video_id, "start": t0,
-                                              "end": t1, "sample_time": sample_time},
-                                             separators=(",", ":")).encode("utf-8")}
+            intervals = []
+            for index in range(count):
+                t0 = index * clip_seconds
+                t1 = min((index + 1) * clip_seconds, duration)
+                if t1 > t0:
+                    midpoint = (t0 + t1) / 2
+                    intervals.append((index, t0, t1, min(midpoint, info["last_video_frame"])))
+            if not intervals:
+                continue
+
+            with tempfile.TemporaryDirectory(prefix="vdef-decode-") as temp:
+                temp_root = Path(temp)
+                audio_path = temp_root / "audio.pcm"
+                video_filter = f"fps=1/{clip_seconds:.12g}:start_time={clip_seconds / 2:.12g}"
+                command = [
+                    ffmpeg_path, "-v", "error", "-i", str(path),
+                    "-map", "0:v:0", "-vf", video_filter, "-an",
+                    "-c:v", "mjpeg", "-q:v", "3", "-frames:v", str(len(intervals)),
+                    "-f", "image2pipe", "pipe:1",
+                ]
                 if info["has_audio"]:
-                    audio = _run([ffmpeg_path, "-v", "error", "-i", str(path),
-                                  "-ss", f"{t0:.6f}", "-t", f"{t1-t0:.6f}", "-vn",
-                                  "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"])
-                    tracks["audio"] = audio
-                engine.add_clip(video_id, t0, t1, tracks,
-                                {"source_id": video_id, "clip_index": i,
-                                 "has_audio": info["has_audio"]})
-                added += 1
+                    command += [
+                        "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                        "-f", "s16le", str(audio_path),
+                    ]
+                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                frame_paths = []
+                try:
+                    assert process.stdout is not None
+                    for frame in _iter_jpegs(process.stdout):
+                        if len(frame_paths) >= len(intervals):
+                            break
+                        frame_path = temp_root / f"frame-{len(frame_paths):08d}.jpg"
+                        frame_path.write_bytes(frame)
+                        frame_paths.append(frame_path)
+                    stderr = process.stderr.read() if process.stderr is not None else b""
+                    returncode = process.wait(timeout=300)
+                except Exception:
+                    process.kill()
+                    process.wait()
+                    raise
+                if returncode != 0:
+                    raise RuntimeError(
+                        f"FFmpeg decode failed for {path}: {stderr.decode('utf-8', 'replace')[-2000:]}"
+                    )
+                if not frame_paths:
+                    raise RuntimeError(f"FFmpeg returned no frames for {path}")
+                while len(frame_paths) < len(intervals):
+                    # A short tail may end between video frames. Reuse the last
+                    # decoded frame while preserving the exact Clip time range.
+                    duplicate = temp_root / f"frame-{len(frame_paths):08d}.jpg"
+                    duplicate.write_bytes(frame_paths[-1].read_bytes())
+                    frame_paths.append(duplicate)
+
+                audio_file = open(audio_path, "rb") if info["has_audio"] else None
+                try:
+                    for frame_path, (index, t0, t1, sample_time) in zip(frame_paths, intervals):
+                        tracks = {
+                            "video": frame_path.read_bytes(),
+                            "text": json.dumps(
+                                {"source": video_id, "start": t0, "end": t1,
+                                 "sample_time": sample_time},
+                                separators=(",", ":"),
+                            ).encode("utf-8"),
+                        }
+                        if audio_file is not None:
+                            start_sample = round(t0 * 16000)
+                            sample_count = round((t1 - t0) * 16000)
+                            audio_file.seek(start_sample * 2)
+                            tracks["audio"] = audio_file.read(sample_count * 2)
+                        engine.add_clip(
+                            video_id, t0, t1, tracks,
+                            {"source_id": video_id, "clip_index": index,
+                             "has_audio": info["has_audio"]},
+                        )
+                        added += 1
+                finally:
+                    if audio_file is not None:
+                        audio_file.close()
     finally:
         engine.close()
     return {"videos": len(files), "clips_added": added, "dataset": str(Path(dataset).resolve()),
-            "clip_seconds": clip_seconds}
+            "clip_seconds": clip_seconds, "decode_processes": len(files)}
