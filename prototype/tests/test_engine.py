@@ -354,6 +354,57 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(outcomes["data"]["video"], b"V" * 4096)
         self.assertFalse(os.path.exists(old_path), "retired Segment was not removed after last reader")
 
+    def test_compaction_pins_source_against_another_compactor(self):
+        import vde.engine as engine_module
+
+        cid = self._add()
+        old_sid = self.eng._clips[cid]["tracks"]["video"]["seg"]
+        old_path = self.eng._segments[old_sid]
+        first_read = threading.Event()
+        release_first = threading.Event()
+        call_lock = threading.Lock()
+        calls = {"count": 0}
+        outcomes = {}
+        original = engine_module._read_extent
+
+        def delayed_first_read(*args, **kwargs):
+            with call_lock:
+                calls["count"] += 1
+                should_wait = calls["count"] == 1
+            if should_wait:
+                first_read.set()
+                if not release_first.wait(5):
+                    raise TimeoutError("test did not release first compactor")
+            return original(*args, **kwargs)
+
+        def run_compaction(name):
+            try:
+                outcomes[name] = self.eng.compact()
+            except Exception as exc:
+                outcomes[name + "_error"] = exc
+
+        with patch("vde.engine._read_extent", side_effect=delayed_first_read):
+            first = threading.Thread(target=run_compaction, args=("first",))
+            first.start()
+            self.assertTrue(first_read.wait(2))
+            self.assertEqual(self.eng._reader_pins.get(old_sid), 1)
+
+            second = threading.Thread(target=run_compaction, args=("second",))
+            second.start()
+            second.join(5)
+            try:
+                self.assertFalse(second.is_alive())
+                self.assertNotIn("second_error", outcomes)
+                self.assertTrue(os.path.exists(old_path), "first compactor's source was unlinked")
+            finally:
+                release_first.set()
+            first.join(5)
+
+        self.assertFalse(first.is_alive())
+        self.assertNotIn("first_error", outcomes)
+        self.assertFalse(os.path.exists(old_path), "retired source was not removed after both compactions")
+        self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
+
     def test_empty_compaction_does_not_reuse_pinned_segment_id(self):
         import vde.engine as engine_module
 
@@ -398,7 +449,7 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(os.path.exists(new_path))
         self.assertEqual(self.eng.get_clip(new_cid, ["video"])["video"], b"V" * 4096)
 
-    def test_compaction_copy_allows_writes_and_aborts_stale_snapshot(self):
+    def test_compaction_copy_merges_writes_without_retry(self):
         import vde.engine as engine_module
 
         cid = self._add()
@@ -444,8 +495,8 @@ class EngineTest(unittest.TestCase):
         self.assertFalse(compact_thread.is_alive())
         self.assertFalse(write_thread.is_alive())
         self.assertNotIn("write_error", outcomes)
-        self.assertIsInstance(outcomes.get("compact_error"), Exception)
-        self.assertIn("changed during compaction", str(outcomes["compact_error"]))
+        self.assertNotIn("compact_error", outcomes)
+        self.assertEqual(outcomes["compact"]["published_version"], self.eng._version)
         self.assertEqual(self.eng.attrs(cid)["label"], "during-compaction")
         self.assertEqual(self.eng.get_clip(cid, ["video"])["video"], b"V" * 4096)
 

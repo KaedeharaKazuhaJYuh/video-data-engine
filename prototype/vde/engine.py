@@ -1002,10 +1002,13 @@ class Engine:
             self._wal_lines = 0
 
     def compact(self) -> dict:
-        """Rewrite live extents with batched writes and optimistic publication.
+        """Compact a stable base while writers continue appending updates.
 
-        The copy runs without the engine lock. If a writer changes the dataset
-        while copying, the staged output is discarded and the caller can retry.
+        Source Segments are pinned for the full copy. At publication, changed
+        Tracks and new Clips are merged from the current catalog; their source
+        Segments remain live, while unchanged base Tracks use compacted extents.
+        This avoids both source-file races between compactors and starvation
+        caused by restarting after every concurrent write.
         """
         with self._lock:
             self._require_writable()
@@ -1014,19 +1017,27 @@ class Engine:
             base_version = self._version
             source_clips = copy.deepcopy(self._clips)
             source_segments = dict(self._segments)
+            pinned_source_ids = set(source_segments)
+            for sid in pinned_source_ids:
+                self._reader_pins[sid] = self._reader_pins.get(sid, 0) + 1
             before = self.stats()
             extent_count = sum(len(rec["tracks"]) for rec in source_clips.values())
-            reserve_count = max(1, extent_count)
             first_id = self._next_seg
-            # Reserve a disjoint ID range so appenders can proceed while the
-            # compaction copy runs outside the lock.
-            self._next_seg += reserve_count
+            self._next_seg += max(1, extent_count)
 
-        new_clips = source_clips
+        staged_clips = source_clips
         new_segments: Dict[int, str] = {}
         new_sizes: Dict[int, int] = {}
         handles = {}
         cursor = {"id": first_id, "size": 0}
+        pins_released = False
+        manifest_uncertain = False
+
+        def release_source_pins() -> None:
+            nonlocal pins_released
+            if not pins_released:
+                pins_released = True
+                self._release_reader_pin(pinned_source_ids)
 
         def cleanup_staged() -> None:
             for stream in list(handles.values()):
@@ -1039,6 +1050,7 @@ class Engine:
                     os.remove(path)
                 except OSError:
                     pass
+            release_source_pins()
 
         def ensure(need: int) -> int:
             sid = cursor["id"]
@@ -1059,7 +1071,7 @@ class Engine:
             return sid
 
         try:
-            for rec in new_clips.values():
+            for rec in staged_clips.values():
                 for name, raw in list(rec["tracks"].items()):
                     ext = Extent.from_dict(raw)
                     payload = _read_extent(source_segments[ext.seg], ext)
@@ -1075,7 +1087,6 @@ class Engine:
                         sid, offset + CHUNK_HEADER_SIZE, len(payload), _crc(payload)
                     ).to_dict()
 
-            # Flush/fsync once per output Segment rather than once per extent.
             for stream in handles.values():
                 stream.flush()
                 if self.sync:
@@ -1092,50 +1103,102 @@ class Engine:
         with self._lock:
             try:
                 self._require_writable()
-                if self._version != base_version:
-                    raise VDEFError("dataset changed during compaction; retry")
                 if self._snapshots:
                     raise VDEFError("release active snapshots before compaction")
-            except BaseException:
-                cleanup_staged()
-                raise
 
-            before = self.stats()
-            old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
-            self._clips, self._segments, self._seg_sizes = new_clips, new_segments, new_sizes
-            self._version += 1
-            try:
-                self.checkpoint()
-            except CommitUncertainError:
-                self._write_failed = True
-                raise
-            except OSError:
-                self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
-                self._version -= 1
-                cleanup_staged()
-                raise
+                # Reconcile concurrent updates against the copied base. Only
+                # changed/new extents retain their source Segment; unchanged
+                # extents are redirected to the compacted output.
+                merged_clips = {}
+                retained_ids = set()
+                for cid, current in self._clips.items():
+                    base = source_clips.get(cid)
+                    if base is None:
+                        merged = copy.deepcopy(current)
+                        for raw in merged["tracks"].values():
+                            retained_ids.add(raw["seg"])
+                        merged_clips[cid] = merged
+                        continue
+                    copied = staged_clips.get(cid)
+                    if copied is None:
+                        continue
+                    merged = copy.deepcopy(copied)
+                    merged.update({k: copy.deepcopy(v) for k, v in current.items() if k != "tracks"})
+                    merged_tracks = {}
+                    base_tracks = base["tracks"]
+                    for name, copied_raw in copied["tracks"].items():
+                        current_raw = current["tracks"].get(name)
+                        if current_raw is None:
+                            continue
+                        if current_raw == base_tracks.get(name):
+                            merged_tracks[name] = copied_raw
+                        else:
+                            merged_tracks[name] = copy.deepcopy(current_raw)
+                            retained_ids.add(current_raw["seg"])
+                    for name, current_raw in current["tracks"].items():
+                        if name not in merged_tracks:
+                            merged_tracks[name] = copy.deepcopy(current_raw)
+                            retained_ids.add(current_raw["seg"])
+                    merged["tracks"] = merged_tracks
+                    merged_clips[cid] = merged
 
-            self._next_seg = max(self._next_seg, max(new_segments, default=0) + 1)
-            removed_segment = False
-            for sid, path in old_segments.items():
-                if sid in new_segments:
-                    continue
-                if self._reader_pins.get(sid, 0):
-                    self._retired_segments[sid] = path
-                    continue
+                merged_segments = dict(new_segments)
+                merged_sizes = dict(new_sizes)
+                for sid in retained_ids:
+                    path = self._segments.get(sid)
+                    if path is None:
+                        raise VDEFError(f"concurrent Track references missing Segment {sid}")
+                    merged_segments[sid] = path
+                    merged_sizes[sid] = self._seg_sizes[sid]
+
+                before = self.stats()
+                old_clips, old_segments, old_sizes = self._clips, self._segments, self._seg_sizes
+                old_version = self._version
+                self._clips, self._segments, self._seg_sizes = merged_clips, merged_segments, merged_sizes
+                self._version += 1
                 try:
-                    os.remove(path)
-                    removed_segment = True
+                    self.checkpoint()
+                except CommitUncertainError:
+                    manifest_uncertain = True
+                    self._write_failed = True
+                    raise
                 except OSError:
-                    pass
-            if removed_segment and self.sync:
-                _fsync_directory(self.root)
-            after = self.stats()
-            return {
-                "before": before,
-                "after": after,
-                "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"],
-            }
+                    self._clips, self._segments, self._seg_sizes = old_clips, old_segments, old_sizes
+                    self._version = old_version
+                    cleanup_staged()
+                    raise
+
+                self._next_seg = max(self._next_seg, max(new_segments, default=0) + 1)
+                removed_segment = False
+                for sid, path in old_segments.items():
+                    if sid in merged_segments:
+                        continue
+                    if self._reader_pins.get(sid, 0):
+                        self._retired_segments[sid] = path
+                        continue
+                    try:
+                        os.remove(path)
+                        removed_segment = True
+                    except OSError:
+                        pass
+                if removed_segment and self.sync:
+                    _fsync_directory(self.root)
+                after = self.stats()
+                result = {
+                    "before": before,
+                    "after": after,
+                    "reclaimed_bytes": before["allocated_bytes"] - after["allocated_bytes"],
+                    "base_version": base_version,
+                    "published_version": self._version,
+                }
+                release_source_pins()
+                return result
+            except BaseException:
+                if manifest_uncertain:
+                    release_source_pins()
+                else:
+                    cleanup_staged()
+                raise
 
     def stats(self) -> dict:
         with self._lock:
