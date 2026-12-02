@@ -94,6 +94,40 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  backends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install lancedb webdataset
+      - run: python -m bench.backends_eval --clips 1000 10000 100000 --operations 200 --out bench/backend_results.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-comparison-${{ github.run_id }}
+          path: prototype/bench/backend_results.json
+          if-no-files-found: error
+          retention-days: 90
+
+  ablations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m bench.ablation_eval --clips 1000 --updates 200 --snapshot-counts 0 1 10 --out /tmp/ablation-results.json | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: prototype
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wal-cow-mvcc-ablation-${{ github.run_id }}
+          path: /tmp/ablation-results.json
+          if-no-files-found: error
+          retention-days: 90
+
   torch-dataloader:
     runs-on: ubuntu-latest
     steps:
