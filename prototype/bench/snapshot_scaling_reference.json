@@ -1,0 +1,93 @@
+{
+  "source_commit": "58a530b614fe9e8afecada415d088d3879154af1",
+  "workflow_run": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240",
+  "artifact_name": "snapshot-scaling-46847427240",
+  "benchmark": {
+    "mode": "snapshot-only",
+    "seed": 19,
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43",
+    "sync": false,
+    "note": "Snapshot timing/allocation reports five repeated runs by default. tracemalloc is Python allocation, not process RSS. Dataset creation is outside the timed region; sync=False reduces fixture ingest cost. Compare only equivalent hosts.",
+    "results": [
+      {
+        "clips": 1000,
+        "snapshot_count": 1,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 0.0093,
+          "p95": 0.0346,
+          "p99": 0.039
+        },
+        "snapshot_allocated_bytes_current_p50": 26792,
+        "snapshot_allocated_bytes_peak_p50": 26840,
+        "snapshot_clip_refs_total": 1000
+      },
+      {
+        "clips": 1000,
+        "snapshot_count": 10,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 0.0663,
+          "p95": 0.0751,
+          "p99": 0.076
+        },
+        "snapshot_allocated_bytes_current_p50": 265952,
+        "snapshot_allocated_bytes_peak_p50": 266000,
+        "snapshot_clip_refs_total": 10000
+      },
+      {
+        "clips": 10000,
+        "snapshot_count": 1,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 0.0537,
+          "p95": 0.1732,
+          "p99": 0.1807
+        },
+        "snapshot_allocated_bytes_current_p50": 208192,
+        "snapshot_allocated_bytes_peak_p50": 208272,
+        "snapshot_clip_refs_total": 10000
+      },
+      {
+        "clips": 10000,
+        "snapshot_count": 10,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 1.0755,
+          "p95": 1.1843,
+          "p99": 1.1948
+        },
+        "snapshot_allocated_bytes_current_p50": 2081728,
+        "snapshot_allocated_bytes_peak_p50": 2081840,
+        "snapshot_clip_refs_total": 100000
+      },
+      {
+        "clips": 100000,
+        "snapshot_count": 1,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 1.1239,
+          "p95": 2.8203,
+          "p99": 2.9417
+        },
+        "snapshot_allocated_bytes_current_p50": 3845440,
+        "snapshot_allocated_bytes_peak_p50": 3845520,
+        "snapshot_clip_refs_total": 100000
+      },
+      {
+        "clips": 100000,
+        "snapshot_count": 10,
+        "repeats": 5,
+        "snapshot_create_ms": {
+          "p50": 19.015,
+          "p95": 20.5998,
+          "p99": 20.731
+        },
+        "snapshot_allocated_bytes_current_p50": 38454208,
+        "snapshot_allocated_bytes_peak_p50": 38454320,
+        "snapshot_clip_refs_total": 1000000
+      }
+    ]
+  }
+}

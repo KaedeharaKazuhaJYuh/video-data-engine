@@ -1,0 +1,104 @@
+{
+  "source_commit": "58a530b614fe9e8afecada415d088d3879154af1",
+  "workflow_run": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240",
+  "artifact_name": "backend-comparison-46847427240",
+  "benchmark": {
+    "mode": "optional-real-backends",
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "seed": 19,
+    "results": [
+      {
+        "backend": "LanceDB",
+        "clips": 1000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 0.007,
+        "read_ms": {
+          "p50": 2.288,
+          "p95": 3.3791,
+          "p99": 3.5287
+        },
+        "update_ms": {
+          "p50": 3.8226,
+          "p95": 5.261,
+          "p99": 5.5843
+        },
+        "operations": 200,
+        "mode": "random keyed reads + row updates"
+      },
+      {
+        "backend": "WebDataset",
+        "clips": 1000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 0.103,
+        "stream_seconds": 0.099,
+        "samples_per_second": 10151.15,
+        "mib_per_second": 9.91,
+        "streamed_samples": 1000,
+        "mode": "sequential WebDataset pipeline",
+        "note": "Sequential training stream; random keyed reads and row updates are not supported comparisons."
+      },
+      {
+        "backend": "LanceDB",
+        "clips": 10000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 0.01,
+        "read_ms": {
+          "p50": 2.4179,
+          "p95": 3.2205,
+          "p99": 3.5846
+        },
+        "update_ms": {
+          "p50": 4.0854,
+          "p95": 5.3153,
+          "p99": 5.6114
+        },
+        "operations": 200,
+        "mode": "random keyed reads + row updates"
+      },
+      {
+        "backend": "WebDataset",
+        "clips": 10000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 0.976,
+        "stream_seconds": 0.991,
+        "samples_per_second": 10086.68,
+        "mib_per_second": 9.85,
+        "streamed_samples": 10000,
+        "mode": "sequential WebDataset pipeline",
+        "note": "Sequential training stream; random keyed reads and row updates are not supported comparisons."
+      },
+      {
+        "backend": "LanceDB",
+        "clips": 100000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 0.062,
+        "read_ms": {
+          "p50": 2.9241,
+          "p95": 4.1765,
+          "p99": 4.4541
+        },
+        "update_ms": {
+          "p50": 5.0416,
+          "p95": 6.6292,
+          "p99": 8.0199
+        },
+        "operations": 200,
+        "mode": "random keyed reads + row updates"
+      },
+      {
+        "backend": "WebDataset",
+        "clips": 100000,
+        "payload_bytes": 1024,
+        "ingest_seconds": 10.046,
+        "stream_seconds": 9.551,
+        "samples_per_second": 10469.83,
+        "mib_per_second": 10.22,
+        "streamed_samples": 100000,
+        "mode": "sequential WebDataset pipeline",
+        "note": "Sequential training stream; random keyed reads and row updates are not supported comparisons."
+      }
+    ],
+    "comparison_note": "LanceDB and WebDataset have different access contracts. LanceDB numbers are for random keyed reads plus updates; WebDataset is full sequential streaming. Do not rank these as one equivalent mixed workload."
+  }
+}

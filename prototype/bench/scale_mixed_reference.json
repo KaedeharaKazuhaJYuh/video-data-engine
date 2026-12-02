@@ -1,0 +1,473 @@
+{
+  "source_commit": "58a530b614fe9e8afecada415d088d3879154af1",
+  "workflow_run": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240",
+  "artifact_name": "mixed-matrix-46847427240",
+  "benchmark": {
+    "mode": "interleaved-rw",
+    "seed": 19,
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "results": [
+      {
+        "clips": 1000,
+        "read_percent": 90,
+        "operation_count": 1000,
+        "read_operations": 900,
+        "update_operations": 100,
+        "ingest_seconds": 0.435,
+        "vdef_read_ms": {
+          "p50": 0.0204,
+          "p95": 0.0494,
+          "p99": 0.0699
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0068,
+          "p95": 0.0156,
+          "p99": 0.0271
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0033,
+          "p95": 0.0058,
+          "p99": 0.0101
+        },
+        "vdef_update_ms": {
+          "p50": 0.3727,
+          "p95": 0.6733,
+          "p99": 12.6379
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0315,
+          "p95": 0.5454,
+          "p99": 0.9241
+        },
+        "cow_replace_ms": {
+          "p50": 1.3719,
+          "p95": 8.3795,
+          "p99": 12.7904
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 1000,
+        "snapshot_metadata_bytes_json_proxy_total": 191968,
+        "snapshot_allocated_bytes_current": 26824,
+        "snapshot_allocated_bytes_peak": 26856,
+        "snapshot_create_ms": 0.07,
+        "compaction_ms": 41.586,
+        "dead_bytes_before_compaction": 10360,
+        "reclaimed_bytes": 10360,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 1000,
+        "read_percent": 50,
+        "operation_count": 1000,
+        "read_operations": 500,
+        "update_operations": 500,
+        "ingest_seconds": 0.336,
+        "vdef_read_ms": {
+          "p50": 0.0256,
+          "p95": 0.0414,
+          "p99": 0.0575
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0075,
+          "p95": 0.0124,
+          "p99": 0.0199
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0033,
+          "p95": 0.0044,
+          "p99": 0.0057
+        },
+        "vdef_update_ms": {
+          "p50": 0.29,
+          "p95": 0.4103,
+          "p99": 0.563
+        },
+        "sqlite_update_ms": {
+          "p50": 0.028,
+          "p95": 0.4077,
+          "p99": 0.5032
+        },
+        "cow_replace_ms": {
+          "p50": 1.3863,
+          "p95": 2.1762,
+          "p99": 2.3967
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 1000,
+        "snapshot_metadata_bytes_json_proxy_total": 196891,
+        "snapshot_allocated_bytes_current": 26816,
+        "snapshot_allocated_bytes_peak": 26848,
+        "snapshot_create_ms": 0.084,
+        "compaction_ms": 32.478,
+        "dead_bytes_before_compaction": 10360,
+        "reclaimed_bytes": 10360,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 1000,
+        "read_percent": 10,
+        "operation_count": 1000,
+        "read_operations": 100,
+        "update_operations": 900,
+        "ingest_seconds": 0.236,
+        "vdef_read_ms": {
+          "p50": 0.0376,
+          "p95": 0.0491,
+          "p99": 0.0625
+        },
+        "sqlite_read_ms": {
+          "p50": 0.01,
+          "p95": 0.0132,
+          "p99": 0.0144
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0044,
+          "p95": 0.0058,
+          "p99": 0.0068
+        },
+        "vdef_update_ms": {
+          "p50": 0.2818,
+          "p95": 0.4098,
+          "p99": 0.5303
+        },
+        "sqlite_update_ms": {
+          "p50": 0.2368,
+          "p95": 0.405,
+          "p99": 0.6097
+        },
+        "cow_replace_ms": {
+          "p50": 1.147,
+          "p95": 3.3114,
+          "p99": 4.0438
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 1000,
+        "snapshot_metadata_bytes_json_proxy_total": 200227,
+        "snapshot_allocated_bytes_current": 26808,
+        "snapshot_allocated_bytes_peak": 26840,
+        "snapshot_create_ms": 0.077,
+        "compaction_ms": 32.738,
+        "dead_bytes_before_compaction": 10360,
+        "reclaimed_bytes": 10360,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 10000,
+        "read_percent": 90,
+        "operation_count": 1000,
+        "read_operations": 900,
+        "update_operations": 100,
+        "ingest_seconds": 2.505,
+        "vdef_read_ms": {
+          "p50": 0.0166,
+          "p95": 0.0306,
+          "p99": 0.0373
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0078,
+          "p95": 0.0119,
+          "p99": 0.0212
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0029,
+          "p95": 0.0037,
+          "p99": 0.0044
+        },
+        "vdef_update_ms": {
+          "p50": 0.3178,
+          "p95": 0.4644,
+          "p99": 0.6398
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0237,
+          "p95": 0.1334,
+          "p99": 0.3351
+        },
+        "cow_replace_ms": {
+          "p50": 1.1367,
+          "p95": 1.6769,
+          "p99": 5.7202
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 10000,
+        "snapshot_metadata_bytes_json_proxy_total": 1916580,
+        "snapshot_allocated_bytes_current": 208384,
+        "snapshot_allocated_bytes_peak": 208416,
+        "snapshot_create_ms": 0.291,
+        "compaction_ms": 286.422,
+        "dead_bytes_before_compaction": 103600,
+        "reclaimed_bytes": 103600,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 10000,
+        "read_percent": 50,
+        "operation_count": 1000,
+        "read_operations": 500,
+        "update_operations": 500,
+        "ingest_seconds": 2.552,
+        "vdef_read_ms": {
+          "p50": 0.0235,
+          "p95": 0.0361,
+          "p99": 0.0443
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0096,
+          "p95": 0.0138,
+          "p99": 0.0248
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0034,
+          "p95": 0.0041,
+          "p99": 0.0046
+        },
+        "vdef_update_ms": {
+          "p50": 0.2451,
+          "p95": 0.3043,
+          "p99": 0.4384
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0303,
+          "p95": 0.1152,
+          "p99": 0.1493
+        },
+        "cow_replace_ms": {
+          "p50": 0.9402,
+          "p95": 1.2531,
+          "p99": 2.2289
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 10000,
+        "snapshot_metadata_bytes_json_proxy_total": 1922799,
+        "snapshot_allocated_bytes_current": 208376,
+        "snapshot_allocated_bytes_peak": 208408,
+        "snapshot_create_ms": 0.217,
+        "compaction_ms": 287.286,
+        "dead_bytes_before_compaction": 103600,
+        "reclaimed_bytes": 103600,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 10000,
+        "read_percent": 10,
+        "operation_count": 1000,
+        "read_operations": 100,
+        "update_operations": 900,
+        "ingest_seconds": 2.595,
+        "vdef_read_ms": {
+          "p50": 0.039,
+          "p95": 0.0522,
+          "p99": 0.0585
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0132,
+          "p95": 0.0174,
+          "p99": 0.0776
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0046,
+          "p95": 0.0062,
+          "p99": 0.0071
+        },
+        "vdef_update_ms": {
+          "p50": 0.2585,
+          "p95": 0.3904,
+          "p99": 0.6801
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0496,
+          "p95": 0.1291,
+          "p99": 0.1931
+        },
+        "cow_replace_ms": {
+          "p50": 0.9059,
+          "p95": 1.4359,
+          "p99": 1.9443
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 10000,
+        "snapshot_metadata_bytes_json_proxy_total": 1929084,
+        "snapshot_allocated_bytes_current": 208368,
+        "snapshot_allocated_bytes_peak": 208400,
+        "snapshot_create_ms": 0.301,
+        "compaction_ms": 301.094,
+        "dead_bytes_before_compaction": 103600,
+        "reclaimed_bytes": 103600,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 100000,
+        "read_percent": 90,
+        "operation_count": 1000,
+        "read_operations": 900,
+        "update_operations": 100,
+        "ingest_seconds": 26.449,
+        "vdef_read_ms": {
+          "p50": 0.0169,
+          "p95": 0.0323,
+          "p99": 0.0429
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0096,
+          "p95": 0.0138,
+          "p99": 0.0226
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0031,
+          "p95": 0.0039,
+          "p99": 0.005
+        },
+        "vdef_update_ms": {
+          "p50": 0.2591,
+          "p95": 0.3976,
+          "p99": 0.5999
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0296,
+          "p95": 0.1241,
+          "p99": 0.1799
+        },
+        "cow_replace_ms": {
+          "p50": 0.9674,
+          "p95": 1.6817,
+          "p99": 3.1939
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 100000,
+        "snapshot_metadata_bytes_json_proxy_total": 19235724,
+        "snapshot_allocated_bytes_current": 3845608,
+        "snapshot_allocated_bytes_peak": 3845640,
+        "snapshot_create_ms": 3.548,
+        "compaction_ms": 3213.497,
+        "dead_bytes_before_compaction": 1036000,
+        "reclaimed_bytes": 1036000,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 100000,
+        "read_percent": 50,
+        "operation_count": 1000,
+        "read_operations": 500,
+        "update_operations": 500,
+        "ingest_seconds": 26.076,
+        "vdef_read_ms": {
+          "p50": 0.0239,
+          "p95": 0.0401,
+          "p99": 0.0531
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0115,
+          "p95": 0.0166,
+          "p99": 0.0364
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0036,
+          "p95": 0.0045,
+          "p99": 0.0052
+        },
+        "vdef_update_ms": {
+          "p50": 0.2638,
+          "p95": 0.3453,
+          "p99": 0.7119
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0372,
+          "p95": 0.1255,
+          "p99": 0.183
+        },
+        "cow_replace_ms": {
+          "p50": 0.9282,
+          "p95": 1.5848,
+          "p99": 3.8351
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 100000,
+        "snapshot_metadata_bytes_json_proxy_total": 19242190,
+        "snapshot_allocated_bytes_current": 3845592,
+        "snapshot_allocated_bytes_peak": 3845624,
+        "snapshot_create_ms": 2.224,
+        "compaction_ms": 3260.354,
+        "dead_bytes_before_compaction": 1036000,
+        "reclaimed_bytes": 1036000,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      },
+      {
+        "clips": 100000,
+        "read_percent": 10,
+        "operation_count": 1000,
+        "read_operations": 100,
+        "update_operations": 900,
+        "ingest_seconds": 25.478,
+        "vdef_read_ms": {
+          "p50": 0.0381,
+          "p95": 0.0491,
+          "p99": 0.0578
+        },
+        "sqlite_read_ms": {
+          "p50": 0.0146,
+          "p95": 0.0186,
+          "p99": 0.0329
+        },
+        "indexed_tar_read_ms": {
+          "p50": 0.0048,
+          "p95": 0.0067,
+          "p99": 0.0217
+        },
+        "vdef_update_ms": {
+          "p50": 0.2445,
+          "p95": 0.3401,
+          "p99": 0.6518
+        },
+        "sqlite_update_ms": {
+          "p50": 0.0629,
+          "p95": 0.1381,
+          "p99": 0.1815
+        },
+        "cow_replace_ms": {
+          "p50": 0.9257,
+          "p95": 1.9125,
+          "p99": 4.4367
+        },
+        "snapshot_count": 1,
+        "snapshot_clip_count_total": 100000,
+        "snapshot_metadata_bytes_json_proxy_total": 19248746,
+        "snapshot_allocated_bytes_current": 3845584,
+        "snapshot_allocated_bytes_peak": 3845616,
+        "snapshot_create_ms": 2.184,
+        "compaction_ms": 3254.462,
+        "dead_bytes_before_compaction": 1036000,
+        "reclaimed_bytes": 1036000,
+        "sqlite_sync": "FULL",
+        "vdef_sync": true,
+        "fixture_ingest_sync": false,
+        "fixture_checkpointed_before_timing": true
+      }
+    ],
+    "note": "Synthetic 1 KiB payload benchmark. VDEF and SQLite use synchronous durability; reads and updates are interleaved at the requested ratio. The tar comparator uses a prebuilt member-offset index and direct uncompressed-tar seeks; this is not the WebDataset package or its streaming loader. Host, filesystem and cache state affect results; not production training evidence."
+  }
+}

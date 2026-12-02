@@ -1,0 +1,220 @@
+{
+  "source_commit": "58a530b614fe9e8afecada415d088d3879154af1",
+  "workflow_run": "https://github.com/KaedeharaKazuhaJYuh/video-data-engine/actions/runs/46847427240",
+  "artifact_name": "wal-cow-mvcc-ablation-46847427240",
+  "benchmark": {
+    "mode": "wal-cow-mvcc-ablation",
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "fixture_sync": false,
+    "timed_writes_sync": true,
+    "results": [
+      {
+        "factor": "WAL checkpoint policy",
+        "variant": "checkpoint_after_batch",
+        "clips": 1000,
+        "updates": 200,
+        "update_ms": {
+          "p50": 0.2898,
+          "p95": 0.4485,
+          "p99": 3.3105
+        },
+        "final_checkpoint_ms": 5.6905,
+        "wal_bytes_after_final_checkpoint": 0,
+        "sync": true
+      },
+      {
+        "factor": "WAL checkpoint policy",
+        "variant": "checkpoint_after_every_update",
+        "clips": 1000,
+        "updates": 200,
+        "update_ms": {
+          "p50": 5.8653,
+          "p95": 37.7802,
+          "p99": 273.4282
+        },
+        "final_checkpoint_ms": 5.5377,
+        "wal_bytes_after_final_checkpoint": 0,
+        "sync": true
+      },
+      {
+        "factor": "COW/MVCC snapshot retention",
+        "snapshot_count": 0,
+        "clips": 1000,
+        "track_replacements": 200,
+        "replace_ms": {
+          "p50": 1.1465,
+          "p95": 1.6679,
+          "p99": 11.592
+        },
+        "snapshot_isolation_verified": true,
+        "compaction_while_snapshots_held": {
+          "before": {
+            "version": 1200,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1243200,
+            "dead_bytes": 207200,
+            "wal_bytes": 32548,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "after": {
+            "version": 1201,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1036000,
+            "dead_bytes": 0,
+            "wal_bytes": 0,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "reclaimed_bytes": 207200
+        },
+        "allocated_bytes_with_snapshots": 1036000,
+        "compaction_after_snapshot_release": {
+          "before": {
+            "version": 1201,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1036000,
+            "dead_bytes": 0,
+            "wal_bytes": 0,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "after": {
+            "version": 1202,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1036000,
+            "dead_bytes": 0,
+            "wal_bytes": 0,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "reclaimed_bytes": 0
+        },
+        "allocated_bytes_after_release": 1036000,
+        "sync": true
+      },
+      {
+        "factor": "COW/MVCC snapshot retention",
+        "snapshot_count": 1,
+        "clips": 1000,
+        "track_replacements": 200,
+        "replace_ms": {
+          "p50": 1.0041,
+          "p95": 1.3033,
+          "p99": 3.1433
+        },
+        "snapshot_isolation_verified": true,
+        "compaction_while_snapshots_held": {
+          "blocked": true,
+          "reason": "release active snapshots before compaction"
+        },
+        "allocated_bytes_with_snapshots": 1243200,
+        "compaction_after_snapshot_release": {
+          "before": {
+            "version": 1200,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1243200,
+            "dead_bytes": 207200,
+            "wal_bytes": 32548,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "after": {
+            "version": 1201,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1036000,
+            "dead_bytes": 0,
+            "wal_bytes": 0,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "reclaimed_bytes": 207200
+        },
+        "allocated_bytes_after_release": 1036000,
+        "sync": true
+      },
+      {
+        "factor": "COW/MVCC snapshot retention",
+        "snapshot_count": 10,
+        "clips": 1000,
+        "track_replacements": 200,
+        "replace_ms": {
+          "p50": 1.0391,
+          "p95": 1.6258,
+          "p99": 177.4528
+        },
+        "snapshot_isolation_verified": true,
+        "compaction_while_snapshots_held": {
+          "blocked": true,
+          "reason": "release active snapshots before compaction"
+        },
+        "allocated_bytes_with_snapshots": 1243200,
+        "compaction_after_snapshot_release": {
+          "before": {
+            "version": 1200,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1243200,
+            "dead_bytes": 207200,
+            "wal_bytes": 32548,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "after": {
+            "version": 1201,
+            "clips": 1000,
+            "videos": 10,
+            "live_bytes": 1036000,
+            "allocated_bytes": 1036000,
+            "dead_bytes": 0,
+            "wal_bytes": 0,
+            "segments": 1,
+            "tag_keys": 1,
+            "appends": 1000,
+            "updates": 0,
+            "bytes_written": 1243200
+          },
+          "reclaimed_bytes": 207200
+        },
+        "allocated_bytes_after_release": 1036000,
+        "sync": true
+      }
+    ],
+    "limits": "The WAL factor is checkpoint cadence, not a WAL removal test. Snapshot variants exercise the engine's actual COW/MVCC implementation; they are not a non-MVCC engine baseline."
+  }
+}

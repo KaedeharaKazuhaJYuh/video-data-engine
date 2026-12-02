@@ -56,7 +56,7 @@ Fresh COW snapshot measurements after the fixed evaluator (5 repeated runs, Linu
 
 The five-sample P95 is a small-run estimate and is sensitive to host scheduling. The benchmark runs again in CI; compare the same commit and runner before attributing differences to code.
 
-旧规模评测脚本曾有语法错误，且将读取与更新分批执行，旧结果已弃用。修正版现已交错执行读写；SQLite 和索引 Tar 规模矩阵由 CI 归档。Tar 对照是未压缩 Tar 的索引随机读取，不代表 WebDataset。
+旧规模评测脚本曾有语法错误，且将读取与更新分批执行，旧结果已弃用。修正版现已交错执行读写；完整 1K/10K/100K 规模矩阵与 LanceDB/WebDataset 后端结果已提交为 [scale_mixed_reference.json](prototype/bench/scale_mixed_reference.json) 和 [backend_comparison_reference.json](prototype/bench/backend_comparison_reference.json)。Tar 对照是未压缩 Tar 的索引随机读取，不代表 WebDataset。
 
 ### 并发读写对照（同机、同负载、同持久化语义）
 
