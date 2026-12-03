@@ -11,10 +11,12 @@ import json
 import os
 import shutil
 import threading
+import time
 import unittest
 import uuid
 import zlib
 
+import vde.engine as engine_module
 from vde.engine import ClipNotFound, CommitUncertainError, CorruptChunkError, Engine
 
 
@@ -58,6 +60,17 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(self.eng.attrs(cid)["reviewed"])
         self.assertEqual(len(self.eng.query(tag="label:dog")), 1)
         self.assertEqual(len(self.eng.query(tag="label:cat")), 0)
+
+    def test_checkpoint_scheduler_runs_in_background(self):
+        with patch.object(engine_module, "CHECKPOINT_EVERY", 1):
+            cid = self._add()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if self.eng.stats()["checkpoint_runs"] > 0:
+                    break
+                time.sleep(0.01)
+            self.assertGreater(self.eng.stats()["checkpoint_runs"], 0)
+            self.assertEqual(self.eng.attrs(cid)["label"], "cat")
 
     def test_replace_track(self):
         cid = self._add()

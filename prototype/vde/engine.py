@@ -435,9 +435,34 @@ class Engine:
                 raise VDEFError(f"not a VDEF dataset: {eng.root}")
             os.makedirs(eng.root, exist_ok=True)
             eng._init_empty()
+            eng._start_checkpoint_scheduler()
             return eng
         eng._load()
+        eng._start_checkpoint_scheduler()
         return eng
+
+    def _start_checkpoint_scheduler(self) -> None:
+        self._checkpoint_stop = threading.Event()
+        self._checkpoint_wakeup = threading.Event()
+        self._checkpoint_thread = threading.Thread(
+            target=self._checkpoint_worker, name="vdef-checkpoint", daemon=True
+        )
+        self._checkpoint_thread.start()
+
+    def _checkpoint_worker(self) -> None:
+        while not self._checkpoint_stop.is_set():
+            self._checkpoint_wakeup.wait()
+            self._checkpoint_wakeup.clear()
+            if self._checkpoint_stop.is_set():
+                break
+            try:
+                with self._lock:
+                    due = self._checkpoint_due and not self._write_failed
+                if due:
+                    self.checkpoint()
+            except Exception:
+                # Keep the WAL authoritative; explicit maintenance/close can retry.
+                pass
 
     def _init_empty(self) -> None:
         os.makedirs(self.root, exist_ok=True)
@@ -852,14 +877,10 @@ class Engine:
             self._schedule_checkpoint()
 
     def _schedule_checkpoint(self) -> None:
-        """Mark maintenance due without adding checkpoint IO to commit latency.
-
-        The prototype deliberately leaves execution to an explicit maintenance
-        call or close(). This avoids a lock-order cycle between a background
-        checkpoint and Compaction; a production service should own a dedicated
-        maintenance scheduler.
-        """
-        return
+        """Wake the single background checkpoint worker without doing I/O here."""
+        wakeup = getattr(self, "_checkpoint_wakeup", None)
+        if wakeup is not None:
+            wakeup.set()
 
     def _write_manifest(self, version: int, catalog: Optional[str] = None) -> None:
         if catalog is None:
@@ -1195,6 +1216,7 @@ class Engine:
         cursor = {"id": first_id, "size": 0}
         pins_released = False
         manifest_uncertain = False
+        published = False
 
         def release_source_pins() -> None:
             nonlocal pins_released
@@ -1333,6 +1355,10 @@ class Engine:
                             cleanup_staged()
                             raise
 
+                        # The new Manifest now references staged Segments. From
+                        # this point onward, exception cleanup must never unlink them.
+                        published = True
+
                         self._next_seg = max(
                             self._next_seg, max(output_segments, default=0) + 1
                         )
@@ -1366,7 +1392,7 @@ class Engine:
                     except BaseException:
                         if manifest_uncertain:
                             release_source_pins()
-                        else:
+                        elif not published:
                             cleanup_staged()
                         raise
 
@@ -1399,6 +1425,12 @@ class Engine:
             }
 
     def close(self) -> None:
+        stop = getattr(self, "_checkpoint_stop", None)
+        wakeup = getattr(self, "_checkpoint_wakeup", None)
+        if stop is not None:
+            stop.set()
+        if wakeup is not None:
+            wakeup.set()
         thread = self._checkpoint_thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join()
