@@ -461,8 +461,12 @@ class Engine:
                 if due:
                     self.checkpoint()
             except Exception:
-                # Keep the WAL authoritative; explicit maintenance/close can retry.
-                pass
+                # Keep the WAL authoritative and retry with bounded backoff.
+                if not self._checkpoint_stop.wait(0.25):
+                    with self._lock:
+                        retry = self._checkpoint_due and not self._write_failed
+                    if retry:
+                        self._checkpoint_wakeup.set()
 
     def _init_empty(self) -> None:
         os.makedirs(self.root, exist_ok=True)

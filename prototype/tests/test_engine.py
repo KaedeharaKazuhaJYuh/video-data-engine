@@ -61,6 +61,25 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(len(self.eng.query(tag="label:dog")), 1)
         self.assertEqual(len(self.eng.query(tag="label:cat")), 0)
 
+    def test_checkpoint_scheduler_retries_transient_failure(self):
+        cid = self._add()
+        original = self.eng.checkpoint
+        calls = {"count": 0}
+        def flaky_checkpoint():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError("injected transient checkpoint failure")
+            return original()
+        self.eng.checkpoint = flaky_checkpoint
+        self.eng._checkpoint_due = True
+        self.eng._schedule_checkpoint()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and self.eng.stats()["checkpoint_runs"] == 0:
+            time.sleep(0.01)
+        self.assertGreaterEqual(calls["count"], 2)
+        self.assertGreater(self.eng.stats()["checkpoint_runs"], 0)
+        self.assertEqual(self.eng.attrs(cid)["label"], "cat")
+
     def test_checkpoint_scheduler_runs_in_background(self):
         with patch.object(engine_module, "CHECKPOINT_EVERY", 1):
             cid = self._add()
